@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>赛博office · Context Index Demo</title>
+  <style>
+    :root {
+      --bg: #f6f4ef;
+      --paper: rgba(255, 254, 249, 0.82);
+      --paper-strong: rgba(255, 254, 249, 0.94);
+      --ink: #24211d;
+      --muted: #7a746b;
+      --line: rgba(58, 54, 48, 0.12);
+      --line-strong: rgba(58, 54, 48, 0.22);
+      --blue: #4f7ea8;
+      --blue-soft: rgba(79, 126, 168, 0.13);
+      --amber: #b78338;
+      --mint: #5a9b7b;
+      --shadow: 0 24px 70px rgba(51, 45, 37, 0.12);
+      --radius: 8px;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 16% 12%, rgba(79, 126, 168, 0.10), transparent 34%),
+        radial-gradient(circle at 80% 86%, rgba(90, 155, 123, 0.10), transparent 30%),
+        linear-gradient(135deg, #f8f6f0, #eeeae1);
+      color: var(--ink);
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(36, 33, 29, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(36, 33, 29, 0.035) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(circle at center, black 0%, black 50%, transparent 88%);
+    }
+
+    .app {
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 62px 1fr 42px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(18px);
+      background: rgba(248, 246, 240, 0.70);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      letter-spacing: 0;
+    }
+
+    .mark {
+      width: 28px;
+      height: 28px;
+      border: 1px solid rgba(79, 126, 168, 0.38);
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, rgba(79, 126, 168, 0.12), rgba(255, 255, 255, 0.48));
+      box-shadow: inset 0 0 18px rgba(79, 126, 168, 0.12);
+    }
+
+    .mark::after {
+      content: "";
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid var(--blue);
+      box-shadow: 0 0 14px rgba(79, 126, 168, 0.45);
+    }
+
+    .brand strong {
+      font-size: 15px;
+      font-weight: 650;
+    }
+
+    .brand span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .command {
+      min-width: 360px;
+      max-width: 520px;
+      flex: 0 1 40vw;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: #827b71;
+      font-size: 13px;
+      background: rgba(255, 254, 249, 0.66);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    }
+
+    .command-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--mint);
+      box-shadow: 0 0 12px rgba(90, 155, 123, 0.4);
+    }
+
+    .model {
+      display: flex;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 254, 249, 0.62);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 106px 1fr 292px;
+      min-height: 0;
+    }
+
+    .rail {
+      border-right: 1px solid var(--line);
+      background: rgba(248, 246, 240, 0.48);
+      padding: 18px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 4;
+    }
+
+    .layer {
+      height: 44px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      color: #776f63;
+      font-size: 12px;
+      cursor: default;
+    }
+
+    .layer.active {
+      border-color: rgba(79, 126, 168, 0.24);
+      background: var(--blue-soft);
+      color: #2d587a;
+    }
+
+    .canvas-wrap {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .canvas {
+      position: absolute;
+      inset: 0;
+      transform-origin: center;
+    }
+
+    .edge-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .edge {
+      stroke: rgba(52, 63, 70, 0.22);
+      stroke-width: 1.4;
+      fill: none;
+      stroke-linecap: round;
+    }
+
+    .edge.active {
+      stroke: rgba(79, 126, 168, 0.60);
+      stroke-width: 2;
+      stroke-dasharray: 8 8;
+      animation: dash 1.4s linear infinite;
+    }
+
+    @keyframes dash {
+      to { stroke-dashoffset: -32; }
+    }
+
+    .node {
+      position: absolute;
+      min-width: 126px;
+      padding: 10px 13px;
+      border-radius: 999px;
+      border: 2.5px dashed rgba(79, 126, 168, 0.34);
+      background: var(--paper);
+      box-shadow: 0 12px 36px rgba(55, 50, 43, 0.08);
+      backdrop-filter: blur(18px);
+      z-index: 2;
+      user-select: none;
+      cursor: grab;
+      touch-action: none;
+      transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+    }
+
+    .node:hover {
+      border-color: rgba(79, 126, 168, 0.56);
+      box-shadow: 0 18px 46px rgba(55, 50, 43, 0.11);
+    }
+
+    .node.dragging,
+    .cloud-item.dragging {
+      cursor: grabbing;
+      border-color: rgba(79, 126, 168, 0.72);
+      box-shadow: 0 26px 68px rgba(46, 69, 88, 0.18);
+      z-index: 12;
+    }
+
+    .node.project {
+      display: grid;
+      place-items: center;
+      min-width: var(--size);
+      width: var(--size);
+      height: calc(var(--size) * 0.58);
+      min-height: 68px;
+      border-radius: 999px;
+      padding: 12px 16px;
+      text-align: center;
+      border-color: rgba(79, 126, 168, 0.38);
+      background:
+        radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.90), rgba(255, 254, 249, 0.76)),
+        radial-gradient(ellipse at center, rgba(79, 126, 168, 0.12), transparent 68%);
+    }
+
+    .node.invoice {
+      cursor: grab;
+      border-color: rgba(79, 126, 168, 0.52);
+      box-shadow: 0 16px 48px rgba(79, 126, 168, 0.16);
+    }
+
+    .node.invoice::before {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border-radius: 999px;
+      border: 2px dashed rgba(79, 126, 168, 0.24);
+      opacity: 0;
+      transform: scale(0.98);
+      transition: opacity 160ms ease, transform 160ms ease;
+    }
+
+    .node.invoice:hover::before,
+    .node.invoice.indexing::before {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .node-title {
+      font-size: 13px;
+      font-weight: 650;
+      line-height: 1.25;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .node-meta {
+      margin-top: 5px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .amount {
+      font-variant-numeric: tabular-nums;
+      color: #2f5979;
+      font-weight: 650;
+    }
+
+    .file-icon {
+      width: 34px;
+      height: 42px;
+      float: left;
+      margin-right: 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(79, 126, 168, 0.24);
+      background:
+        linear-gradient(135deg, rgba(79, 126, 168, 0.14), rgba(255, 255, 255, 0.68)),
+        linear-gradient(#ffffff, #f5f2e9);
+      position: relative;
+    }
+
+    .file-icon::after {
+      content: "";
+      position: absolute;
+      top: 8px;
+      left: 7px;
+      width: 18px;
+      height: 2px;
+      background: rgba(79, 126, 168, 0.45);
+      box-shadow: 0 7px 0 rgba(79, 126, 168, 0.28), 0 14px 0 rgba(79, 126, 168, 0.18);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid rgba(183, 131, 56, 0.22);
+      background: rgba(183, 131, 56, 0.10);
+      color: #865f25;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .badge.ok {
+      border-color: rgba(90, 155, 123, 0.24);
+      background: rgba(90, 155, 123, 0.10);
+      color: #4d7d65;
+    }
+
+    .context-menu {
+      position: fixed;
+      width: 212px;
+      padding: 6px;
+      border-radius: 9px;
+      border: 1px solid var(--line-strong);
+      background: rgba(255, 254, 249, 0.94);
+      backdrop-filter: blur(20px);
+      box-shadow: var(--shadow);
+      z-index: 20;
+      transform-origin: top left;
+      opacity: 0;
+      pointer-events: none;
+      transform: scale(0.96);
+      transition: opacity 120ms ease, transform 120ms ease;
+    }
+
+    .context-menu.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: scale(1);
+    }
+
+    .menu-item {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 9px;
+      border-radius: 7px;
+      color: #3d3932;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .menu-item:hover {
+      background: rgba(79, 126, 168, 0.10);
+    }
+
+    .menu-item span:last-child {
+      color: #91897e;
+      font-size: 11px;
+    }
+
+    .cloud-stage {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .cloud-item {
+      position: absolute;
+      width: var(--size);
+      height: calc(var(--size) * 0.62);
+      min-width: 82px;
+      min-height: 56px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      padding: 12px 16px;
+      text-align: center;
+      border: 3px dashed rgba(79, 126, 168, 0.42);
+      background:
+        radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.94), rgba(255, 254, 249, 0.78)),
+        radial-gradient(ellipse at center, rgba(79, 126, 168, 0.14), rgba(79, 126, 168, 0.02) 70%);
+      box-shadow: 0 18px 46px rgba(46, 69, 88, 0.12);
+      backdrop-filter: blur(18px);
+      pointer-events: auto;
+      cursor: grab;
+      touch-action: none;
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(0.72);
+      animation: cloudIn 520ms cubic-bezier(.2, .8, .2, 1) forwards;
+      animation-delay: var(--delay);
+    }
+
+    @keyframes cloudIn {
+      to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+    }
+
+    .cloud-item:hover {
+      border-color: rgba(79, 126, 168, 0.52);
+      box-shadow: 0 30px 70px rgba(46, 69, 88, 0.18);
+    }
+
+    .cloud-label {
+      font-size: clamp(12px, calc(var(--amount-scale) * 0.11px), 17px);
+      font-weight: 700;
+      line-height: 1.15;
+      max-width: 118px;
+    }
+
+    .cloud-amount {
+      margin-top: 6px;
+      font-size: clamp(12px, calc(var(--amount-scale) * 0.10px), 16px);
+      color: #2f5979;
+      font-variant-numeric: tabular-nums;
+      font-weight: 720;
+    }
+
+    .cloud-badge {
+      position: absolute;
+      right: 8px;
+      top: -8px;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 5px;
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      border: 1px solid rgba(183, 131, 56, 0.22);
+      background: rgba(255, 249, 237, 0.84);
+      color: #866129;
+    }
+
+    .scan-ring {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid rgba(79, 126, 168, 0.42);
+      pointer-events: none;
+      z-index: 3;
+      opacity: 0;
+    }
+
+    .scan-ring.run {
+      animation: scan 760ms ease-out forwards;
+    }
+
+    @keyframes scan {
+      0% { opacity: 0.75; transform: translate(-50%, -50%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(9); }
+    }
+
+    .drawer {
+      border-left: 1px solid var(--line);
+      background: rgba(248, 246, 240, 0.58);
+      backdrop-filter: blur(16px);
+      padding: 16px;
+      min-width: 0;
+      z-index: 4;
+    }
+
+    .drawer-card {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 254, 249, 0.62);
+      padding: 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 12px 36px rgba(55, 50, 43, 0.06);
+    }
+
+    .drawer h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .drawer p {
+      margin: 7px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .metric {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      padding: 9px 0;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .metric:first-of-type { border-top: 0; }
+    .metric strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      color: var(--muted);
+      font-size: 12px;
+      border-top: 1px solid var(--line);
+      background: rgba(248, 246, 240, 0.70);
+    }
+
+    .event-flow {
+      display: flex;
+      gap: 18px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .event-flow span::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 8px;
+      background: rgba(79, 126, 168, 0.55);
+    }
+
+    @media (max-width: 980px) {
+      .workspace { grid-template-columns: 82px 1fr; }
+      .drawer { display: none; }
+      .command { min-width: 220px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="mark"></div>
+        <div>
+          <strong>赛博office</strong>
+          <span>自由业务沙盘</span>
+        </div>
+      </div>
+      <div class="command"><span class="command-dot"></span><span id="commandText">A项目发票 · 上下文索引待命</span></div>
+      <div class="model">
+        <span class="pill">DeepSeek ready</span>
+        <span class="pill">Local graph</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="rail">
+        <div class="layer active">沙盘</div>
+        <div class="layer">收入</div>
+        <div class="layer">成本</div>
+        <div class="layer">发票</div>
+        <div class="layer">缺口</div>
+        <div class="layer">索引云</div>
+      </aside>
+
+      <section class="canvas-wrap" id="wrap">
+        <svg class="edge-layer" id="edges" viewBox="0 0 1200 760" preserveAspectRatio="none"></svg>
+        <div class="canvas" id="canvas">
+          <div class="node project" data-node="project-a" style="--size: 146px; left: 138px; top: 118px;">
+            <div>
+              <div class="node-title">A项目</div>
+              <div class="node-meta"><span class="amount">¥246,800</span><span>宣传物料</span></div>
+            </div>
+          </div>
+
+          <div class="node project" data-node="project-b" style="--size: 118px; left: 158px; top: 404px;">
+            <div>
+              <div class="node-title">B项目</div>
+              <div class="node-meta"><span class="amount">¥96,400</span><span>展陈执行</span></div>
+            </div>
+          </div>
+
+          <div class="node" data-node="supplier" style="left: 448px; top: 92px;">
+            <div class="node-title">供应商甲</div>
+            <div class="node-meta"><span>供货</span><span>亚克力 / 展架</span></div>
+          </div>
+
+          <div class="node invoice" id="invoiceNode" data-node="invoice-main" style="left: 468px; top: 288px;">
+            <div class="file-icon"></div>
+            <div class="node-title">A项目_发票_12800.pdf</div>
+            <div class="node-meta"><span class="amount">¥12,800</span><span class="badge">缺付款</span></div>
+          </div>
+
+          <div class="node" data-node="payment" style="left: 748px; top: 186px;">
+            <div class="node-title">付款凭证</div>
+            <div class="node-meta"><span class="amount">¥8,000</span><span class="badge">候选</span></div>
+          </div>
+
+          <div class="node" data-node="delivery" style="left: 726px; top: 422px;">
+            <div class="node-title">供货单</div>
+            <div class="node-meta"><span>4条明细</span><span class="badge ok">已验收</span></div>
+          </div>
+
+          <div class="scan-ring" id="scanRing"></div>
+          <div class="cloud-stage" id="cloudStage"></div>
+        </div>
+      </section>
+
+      <aside class="drawer">
+        <div class="drawer-card">
+          <h2 id="drawerTitle">上下文索引</h2>
+          <p id="drawerText">A项目 / 供应商甲 / 2026年5月 / ¥12,800</p>
+        </div>
+        <div class="drawer-card">
+          <div class="metric"><span>当前文件</span><strong>A项目发票</strong></div>
+          <div class="metric"><span>发票金额</span><strong>¥12,800</strong></div>
+          <div class="metric"><span>状态</span><strong>缺付款</strong></div>
+          <div class="metric"><span>归属项目</span><strong>A项目</strong></div>
+        </div>
+        <div class="drawer-card" id="resultCard">
+          <h2>索引结果</h2>
+          <p>右键发票节点后选择索引范围。</p>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <div class="event-flow" id="events">
+        <span>线索：A项目</span>
+        <span>线索：供应商甲</span>
+        <span>线索：2026年5月</span>
+        <span>线索：¥12,800</span>
+      </div>
+      <span>金额权重 · 状态角标</span>
+    </footer>
+  </div>
+
+  <div class="context-menu" id="contextMenu">
+    <div class="menu-item" data-scope="project"><span>索引同项目发票</span><span>项目</span></div>
+    <div class="menu-item" data-scope="month"><span>索引本月发票</span><span>时间</span></div>
+    <div class="menu-item" data-scope="supplier"><span>索引同供应商发票</span><span>供应商</span></div>
+    <div class="menu-item" data-scope="missing"><span>索引缺付款凭证发票</span><span>缺口</span></div>
+  </div>
+
+  <script>
+    const invoiceNode = document.getElementById('invoiceNode');
+    const contextMenu = document.getElementById('contextMenu');
+    const cloudStage = document.getElementById('cloudStage');
+    const scanRing = document.getElementById('scanRing');
+    const edges = document.getElementById('edges');
+    const commandText = document.getElementById('commandText');
+    const resultCard = document.getElementById('resultCard');
+    const drawerTitle = document.getElementById('drawerTitle');
+    const drawerText = document.getElementById('drawerText');
+    const events = document.getElementById('events');
+    const wrapEl = document.getElementById('wrap');
+
+    const baseEdges = [
+      ['project-a', 'invoice-main'],
+      ['supplier', 'invoice-main'],
+      ['invoice-main', 'payment'],
+      ['invoice-main', 'delivery'],
+      ['project-b', 'delivery']
+    ];
+
+    const datasets = {
+      project: {
+        title: '同项目发票',
+        desc: 'A项目相关发票按发票金额展开，缺口只作为状态角标。',
+        items: [
+          { label: 'A项目 首付款', amount: 68000, status: '已回款' },
+          { label: 'A项目 物料票', amount: 22800, status: '缺验收' },
+          { label: 'A项目 本票', amount: 12800, status: '缺付款' },
+          { label: 'A项目 运费票', amount: 6200, status: '已核销' },
+          { label: 'A项目 制作费', amount: 46000, status: '缺付款' }
+        ]
+      },
+      month: {
+        title: '本月发票',
+        desc: '2026年5月发票按金额权重显示，风险不影响大小。',
+        items: [
+          { label: 'B项目 展陈票', amount: 96400, status: '未回款' },
+          { label: 'A项目 物料票', amount: 22800, status: '缺验收' },
+          { label: 'A项目 本票', amount: 12800, status: '缺付款' },
+          { label: 'C项目 服务票', amount: 34000, status: '已入账' },
+          { label: '公共采购票', amount: 7800, status: '待分摊' },
+          { label: 'D项目 设计票', amount: 152000, status: '未回款' }
+        ]
+      },
+      supplier: {
+        title: '同供应商发票',
+        desc: '供应商甲相关发票按金额大小形成云图。',
+        items: [
+          { label: '供应商甲 5月', amount: 12800, status: '缺付款' },
+          { label: '供应商甲 4月', amount: 38400, status: '已核销' },
+          { label: '供应商甲 展架', amount: 24600, status: '缺验收' },
+          { label: '供应商甲 灯箱', amount: 58000, status: '待付款' },
+          { label: '供应商甲 运费', amount: 4200, status: '已核销' }
+        ]
+      },
+      missing: {
+        title: '缺付款凭证发票',
+        desc: '缺付款凭证发票仍然按金额决定大小。',
+        items: [
+          { label: 'D项目 大额票', amount: 152000, status: '缺付款' },
+          { label: 'B项目 展陈票', amount: 96400, status: '缺付款' },
+          { label: '供应商甲 灯箱', amount: 58000, status: '缺付款' },
+          { label: 'A项目 制作费', amount: 46000, status: '缺付款' },
+          { label: 'A项目 本票', amount: 12800, status: '缺付款' }
+        ]
+      }
+    };
+
+    function formatAmount(amount) {
+      return `¥${amount.toLocaleString('zh-CN')}`;
+    }
+
+    function elementCenter(el) {
+      const wrap = wrapEl.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return {
+        x: rect.left - wrap.left + rect.width / 2,
+        y: rect.top - wrap.top + rect.height / 2
+      };
+    }
+
+    function nodeCenter(id) {
+      return elementCenter(document.querySelector(`[data-node="${id}"]`));
+    }
+
+    function cloudCenters() {
+      return [...cloudStage.querySelectorAll('.cloud-item')].map(elementCenter);
+    }
+
+    function drawEdges(extraPoints = null) {
+      const wrap = wrapEl.getBoundingClientRect();
+      edges.setAttribute('viewBox', `0 0 ${wrap.width} ${wrap.height}`);
+      const lines = baseEdges.map(([a, b]) => {
+        const p1 = nodeCenter(a);
+        const p2 = nodeCenter(b);
+        return `<path class="edge" d="M ${p1.x} ${p1.y} C ${(p1.x + p2.x) / 2} ${p1.y}, ${(p1.x + p2.x) / 2} ${p2.y}, ${p2.x} ${p2.y}" />`;
+      });
+
+      (extraPoints ?? cloudCenters()).forEach(point => {
+        const p1 = nodeCenter('invoice-main');
+        lines.push(`<path class="edge active" d="M ${p1.x} ${p1.y} C ${(p1.x + point.x) / 2} ${p1.y}, ${(p1.x + point.x) / 2} ${point.y}, ${point.x} ${point.y}" />`);
+      });
+
+      edges.innerHTML = lines.join('');
+    }
+
+    function openMenu(event) {
+      event.preventDefault();
+      contextMenu.style.left = `${event.clientX}px`;
+      contextMenu.style.top = `${event.clientY}px`;
+      contextMenu.classList.add('open');
+    }
+
+    function closeMenu() {
+      contextMenu.classList.remove('open');
+    }
+
+    function runScan() {
+      const wrap = wrapEl.getBoundingClientRect();
+      const rect = invoiceNode.getBoundingClientRect();
+      scanRing.style.left = `${rect.left - wrap.left + rect.width / 2}px`;
+      scanRing.style.top = `${rect.top - wrap.top + rect.height / 2}px`;
+      scanRing.classList.remove('run');
+      void scanRing.offsetWidth;
+      scanRing.classList.add('run');
+      invoiceNode.classList.add('indexing');
+      setTimeout(() => invoiceNode.classList.remove('indexing'), 760);
+    }
+
+    let dragState = null;
+
+    function makeDraggable(el, mode = 'corner') {
+      el.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        closeMenu();
+        const currentLeft = parseFloat(el.style.left) || 0;
+        const currentTop = parseFloat(el.style.top) || 0;
+        dragState = {
+          el,
+          mode,
+          startX: event.clientX,
+          startY: event.clientY,
+          left: currentLeft,
+          top: currentTop,
+          moved: false
+        };
+        el.classList.add('dragging');
+        el.setPointerCapture(event.pointerId);
+      });
+
+      el.addEventListener('pointermove', event => {
+        if (!dragState || dragState.el !== el) return;
+        const dx = event.clientX - dragState.startX;
+        const dy = event.clientY - dragState.startY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) dragState.moved = true;
+        el.style.left = `${dragState.left + dx}px`;
+        el.style.top = `${dragState.top + dy}px`;
+        drawEdges();
+      });
+
+      el.addEventListener('pointerup', event => {
+        if (!dragState || dragState.el !== el) return;
+        if (dragState.moved) {
+          el.dataset.dragged = 'true';
+          setTimeout(() => { el.dataset.dragged = 'false'; }, 80);
+        }
+        el.classList.remove('dragging');
+        el.releasePointerCapture(event.pointerId);
+        dragState = null;
+        drawEdges();
+      });
+    }
+
+    function renderCloud(scope) {
+      const data = datasets[scope];
+      const amounts = data.items.map(item => item.amount);
+      const min = Math.min(...amounts);
+      const max = Math.max(...amounts);
+      const center = nodeCenter('invoice-main');
+      const spread = data.items.length > 5 ? 218 : 190;
+      const points = [];
+
+      cloudStage.innerHTML = '';
+      runScan();
+      commandText.textContent = `${data.title} · 正在生成金额权重云`;
+
+      setTimeout(() => {
+        data.items.forEach((item, index) => {
+          const t = (item.amount - min) / Math.max(1, max - min);
+          const size = 84 + t * 54;
+          const angle = -Math.PI / 2 + index * ((Math.PI * 2) / data.items.length);
+          const radius = spread + (index % 2) * 24;
+          const x = center.x + Math.cos(angle) * radius;
+          const y = center.y + Math.sin(angle) * radius * 0.72;
+          points.push({ x, y });
+
+          const node = document.createElement('button');
+          node.className = 'cloud-item';
+          node.style.left = `${x}px`;
+          node.style.top = `${y}px`;
+          node.style.setProperty('--size', `${size}px`);
+          node.style.setProperty('--delay', `${index * 54}ms`);
+          node.style.setProperty('--amount-scale', `${size}`);
+          node.innerHTML = `
+            <span class="cloud-badge">${item.status}</span>
+            <span>
+              <span class="cloud-label">${item.label}</span>
+              <span class="cloud-amount">${formatAmount(item.amount)}</span>
+            </span>
+          `;
+          cloudStage.appendChild(node);
+          makeDraggable(node, 'center');
+          node.addEventListener('click', () => {
+            if (node.dataset.dragged === 'true') return;
+            focusCloudItem(data, item);
+          });
+        });
+
+        drawEdges(points);
+        drawerTitle.textContent = data.title;
+        drawerText.textContent = data.desc;
+        resultCard.innerHTML = `
+          <h2>${data.title}</h2>
+          <p>${data.items.length} 个结果 · 最大金额 ${formatAmount(max)} · 大小仅由金额决定</p>
+        `;
+        events.innerHTML = `
+          <span>触发：A项目发票</span>
+          <span>索引：${data.title}</span>
+          <span>权重：金额</span>
+          <span>状态：角标</span>
+        `;
+        commandText.textContent = `${data.title} · 金额越大显示越大`;
+      }, 220);
+    }
+
+    function focusCloudItem(group, item) {
+      drawerTitle.textContent = item.label;
+      drawerText.textContent = `金额 ${formatAmount(item.amount)}。状态“${item.status}”只作为角标，不改变云图大小。`;
+      resultCard.innerHTML = `
+        <h2>证据链</h2>
+        <p>发票 → 项目 → 供应商 → 付款/验收候选关系。点击其他金额云继续切换。</p>
+      `;
+      events.innerHTML = `
+        <span>选中：${item.label}</span>
+        <span>金额：${formatAmount(item.amount)}</span>
+        <span>状态：${item.status}</span>
+        <span>来源：${group.title}</span>
+      `;
+    }
+
+    invoiceNode.addEventListener('contextmenu', openMenu);
+    document.querySelectorAll('.node').forEach(node => makeDraggable(node));
+    document.addEventListener('click', event => {
+      if (!contextMenu.contains(event.target)) closeMenu();
+    });
+
+    contextMenu.querySelectorAll('.menu-item').forEach(item => {
+      item.addEventListener('click', () => {
+        closeMenu();
+        renderCloud(item.dataset.scope);
+      });
+    });
+
+    window.addEventListener('resize', () => drawEdges());
+    window.addEventListener('load', () => {
+      drawEdges();
+      setTimeout(() => renderCloud('month'), 780);
+    });
+  </script>
+</body>
+</html>

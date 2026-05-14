@@ -1,0 +1,2447 @@
+import {
+  BrainCircuit,
+  BriefcaseBusiness,
+  CircleDollarSign,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  GitBranch,
+  Layers3,
+  Network,
+  PackageCheck,
+  Radar,
+  ReceiptText,
+  Search,
+  Split,
+  Sparkles,
+  Upload,
+  WandSparkles,
+} from "lucide-react";
+import { PointerEvent, useCallback, useMemo, useRef, useState } from "react";
+
+type NodeKind =
+  | "project"
+  | "invoice"
+  | "supplier"
+  | "payment"
+  | "delivery"
+  | "cloud"
+  | "order"
+  | "purchase"
+  | "quote"
+  | "contract"
+  | "approval"
+  | "photo"
+  | "activity"
+  | "missing"
+  | "split";
+
+type StatusTone = "ok" | "warn" | "muted";
+
+type GraphNode = {
+  id: string;
+  kind: NodeKind;
+  title: string;
+  subtitle?: string;
+  amount?: number;
+  status?: string;
+  statusTone?: StatusTone;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+type Edge = {
+  from: string;
+  to: string;
+  active?: boolean;
+};
+
+type IndexScope = "project" | "month" | "supplier" | "missing";
+
+type CloudSeed = {
+  label: string;
+  amount: number;
+  status: string;
+  tone?: StatusTone;
+};
+
+type CloudDataset = {
+  title: string;
+  subtitle: string;
+  trigger: string;
+  items: CloudSeed[];
+};
+
+type DragState = {
+  id: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  nodeX: number;
+  nodeY: number;
+};
+
+type ContextMenuState = {
+  x: number;
+  y: number;
+  nodeId: string;
+} | null;
+
+type IntakeKind =
+  | "order"
+  | "purchase"
+  | "delivery"
+  | "invoice"
+  | "quote"
+  | "contract"
+  | "approval"
+  | "photo"
+  | "activity";
+
+type IntakePreset = {
+  kind: IntakeKind;
+  label: string;
+  fileName: string;
+};
+
+type IntakeResult = {
+  title: string;
+  source: string;
+  mode?: string;
+  summary: string;
+  clues: string[];
+  gaps: string[];
+  next: string[];
+  nodes: GraphNode[];
+  edges: Edge[];
+  selectedId: string;
+};
+
+type SpreadsheetCell = string | number | boolean | Date | null;
+type SpreadsheetRow = SpreadsheetCell[];
+
+type PurchaseLine = {
+  project: string;
+  item: string;
+  supplier: string;
+  amount: number;
+};
+
+type LayerLabel = "沙盘" | "项目" | "收入" | "成本" | "发票" | "缺口" | "索引云";
+type TopTool = "deepseek" | "graph" | null;
+type WorkflowStatus = "done" | "active" | "missing" | "next";
+
+type WorkflowStep = {
+  id: string;
+  title: string;
+  owner: string;
+  status: WorkflowStatus;
+  fileHint: string;
+};
+
+const money = new Intl.NumberFormat("zh-CN");
+
+const INITIAL_NODES: GraphNode[] = [
+  {
+    id: "project-a",
+    kind: "project",
+    title: "A项目",
+    subtitle: "宣传物料",
+    amount: 246800,
+    x: 140,
+    y: 214,
+    width: 158,
+    height: 76,
+  },
+  {
+    id: "project-b",
+    kind: "project",
+    title: "B项目",
+    subtitle: "展陈执行",
+    amount: 96400,
+    x: 156,
+    y: 418,
+    width: 132,
+    height: 70,
+  },
+  {
+    id: "supplier-a",
+    kind: "supplier",
+    title: "供应商甲",
+    subtitle: "供货 · 亚克力 / 展架",
+    x: 460,
+    y: 108,
+    width: 150,
+    height: 66,
+  },
+  {
+    id: "invoice-main",
+    kind: "invoice",
+    title: "A项目_发票_12800.pdf",
+    subtitle: "线索：A项目 / 供应商甲",
+    amount: 12800,
+    status: "缺付款",
+    statusTone: "warn",
+    x: 474,
+    y: 304,
+    width: 224,
+    height: 76,
+  },
+  {
+    id: "payment-a",
+    kind: "payment",
+    title: "付款凭证",
+    subtitle: "候选匹配",
+    amount: 8000,
+    status: "候选",
+    statusTone: "warn",
+    x: 688,
+    y: 206,
+    width: 138,
+    height: 66,
+  },
+  {
+    id: "delivery-a",
+    kind: "delivery",
+    title: "供货单",
+    subtitle: "4条明细",
+    status: "已验收",
+    statusTone: "ok",
+    x: 678,
+    y: 436,
+    width: 140,
+    height: 66,
+  },
+];
+
+function isCompactViewport() {
+  return typeof window !== "undefined" && window.innerWidth < 640;
+}
+
+function initialNodesForViewport() {
+  if (!isCompactViewport()) return INITIAL_NODES;
+
+  const compactLayout: Record<string, Pick<GraphNode, "x" | "y" | "width" | "height">> = {
+    "project-a": { x: 38, y: 142, width: 116, height: 62 },
+    "project-b": { x: 42, y: 392, width: 96, height: 58 },
+    "supplier-a": { x: 174, y: 108, width: 112, height: 58 },
+    "invoice-main": { x: 118, y: 294, width: 164, height: 66 },
+    "payment-a": { x: 204, y: 206, width: 104, height: 58 },
+    "delivery-a": { x: 188, y: 418, width: 104, height: 58 },
+  };
+
+  return INITIAL_NODES.map((node) => ({
+    ...node,
+    ...compactLayout[node.id],
+  }));
+}
+
+const BASE_EDGES: Edge[] = [
+  { from: "project-a", to: "invoice-main" },
+  { from: "supplier-a", to: "invoice-main" },
+  { from: "invoice-main", to: "payment-a" },
+  { from: "invoice-main", to: "delivery-a" },
+  { from: "project-b", to: "delivery-a" },
+];
+
+const DATASETS: Record<IndexScope, CloudDataset> = {
+  project: {
+    title: "同项目发票",
+    subtitle: "A项目相关发票按金额展开，缺口只作为角标。",
+    trigger: "A项目发票",
+    items: [
+      { label: "A项目 首付款", amount: 68000, status: "已回款", tone: "ok" },
+      { label: "A项目 制作费", amount: 46000, status: "缺付款", tone: "warn" },
+      { label: "A项目 物料票", amount: 22800, status: "缺验收", tone: "warn" },
+      { label: "A项目 本票", amount: 12800, status: "缺付款", tone: "warn" },
+      { label: "A项目 运费票", amount: 6200, status: "已核销", tone: "ok" },
+    ],
+  },
+  month: {
+    title: "本月发票",
+    subtitle: "2026年5月发票按金额展开，风险不影响大小。",
+    trigger: "2026年5月",
+    items: [
+      { label: "D项目 设计票", amount: 152000, status: "未回款", tone: "warn" },
+      { label: "B项目 展陈票", amount: 96400, status: "未回款", tone: "warn" },
+      { label: "C项目 服务票", amount: 34000, status: "已入账", tone: "ok" },
+      { label: "A项目 物料票", amount: 22800, status: "缺验收", tone: "warn" },
+      { label: "A项目 本票", amount: 12800, status: "缺付款", tone: "warn" },
+      { label: "公共采购票", amount: 7800, status: "待分摊", tone: "muted" },
+    ],
+  },
+  supplier: {
+    title: "同供应商发票",
+    subtitle: "供应商甲相关发票按金额大小形成索引云。",
+    trigger: "供应商甲",
+    items: [
+      { label: "供应商甲 灯箱", amount: 58000, status: "待付款", tone: "warn" },
+      { label: "供应商甲 4月", amount: 38400, status: "已核销", tone: "ok" },
+      { label: "供应商甲 展架", amount: 24600, status: "缺验收", tone: "warn" },
+      { label: "供应商甲 5月", amount: 12800, status: "缺付款", tone: "warn" },
+      { label: "供应商甲 运费", amount: 4200, status: "已核销", tone: "ok" },
+    ],
+  },
+  missing: {
+    title: "缺付款凭证发票",
+    subtitle: "缺付款凭证发票仍然只按金额决定大小。",
+    trigger: "缺付款",
+    items: [
+      { label: "D项目 大额票", amount: 152000, status: "缺付款", tone: "warn" },
+      { label: "B项目 展陈票", amount: 96400, status: "缺付款", tone: "warn" },
+      { label: "供应商甲 灯箱", amount: 58000, status: "缺付款", tone: "warn" },
+      { label: "A项目 制作费", amount: 46000, status: "缺付款", tone: "warn" },
+      { label: "A项目 本票", amount: 12800, status: "缺付款", tone: "warn" },
+    ],
+  },
+};
+
+const layers: Array<{ label: LayerLabel; icon: typeof Network }> = [
+  { label: "沙盘", icon: Network },
+  { label: "项目", icon: BriefcaseBusiness },
+  { label: "收入", icon: CircleDollarSign },
+  { label: "成本", icon: Layers3 },
+  { label: "发票", icon: FileText },
+  { label: "缺口", icon: Radar },
+  { label: "索引云", icon: Sparkles },
+];
+
+const INTAKE_PRESETS: IntakePreset[] = [
+  { kind: "quote", label: "报价单", fileName: "A项目_报价单_246800.docx" },
+  { kind: "contract", label: "合同", fileName: "A项目_客户合同_PO_246800.pdf" },
+  { kind: "order", label: "订单", fileName: "客户订单_A项目_246800.docx" },
+  { kind: "purchase", label: "采购记录", fileName: "采购记录_5月_多项目_84400.xlsx" },
+  { kind: "approval", label: "资金审批", fileName: "A项目_资金审批表_58000.xlsx" },
+  { kind: "delivery", label: "供货单", fileName: "供应商甲_供货单_多项目_84400.pdf" },
+  { kind: "activity", label: "送货/活动", fileName: "A项目_送货活动执行单_61200.pdf" },
+  { kind: "photo", label: "项目照片", fileName: "A项目_现场照片_验收前.jpg" },
+  { kind: "invoice", label: "发票", fileName: "供应商甲_灯箱发票_58000.pdf" },
+];
+
+const DEMO_PURCHASE_ROWS: SpreadsheetRow[] = [
+  ["项目", "物品名称", "供应商", "金额"],
+  ["A项目", "灯箱亚克力", "供应商甲", 56000],
+  ["B项目", "展架辅料", "供应商甲", 28400],
+  ["C项目", "运输安装", "供应商乙", 12000],
+  [null, "公共物料", "供应商甲", 6800],
+];
+
+const WORKFLOW_STATUSES: WorkflowStatus[] = ["done", "active", "missing", "next"];
+
+const DEFAULT_WORKFLOW_STEPS: WorkflowStep[] = [
+  {
+    id: "wf-quote",
+    title: "报价单",
+    owner: "业务",
+    status: "missing",
+    fileHint: "报价单 / 报价确认截图",
+  },
+  {
+    id: "wf-contract",
+    title: "合同 / PO",
+    owner: "业务",
+    status: "missing",
+    fileHint: "合同、客户PO、盖章扫描件",
+  },
+  {
+    id: "wf-order",
+    title: "客户订单",
+    owner: "业务",
+    status: "done",
+    fileHint: "订单 / 需求确认 / 客户邮件",
+  },
+  {
+    id: "wf-purchase",
+    title: "采购记录",
+    owner: "采购",
+    status: "active",
+    fileHint: "Excel采购记录 / 多项目拆分明细",
+  },
+  {
+    id: "wf-approval",
+    title: "资金审批表",
+    owner: "财务",
+    status: "missing",
+    fileHint: "付款申请、资金审批、OA截图",
+  },
+  {
+    id: "wf-delivery",
+    title: "供货 / 送货单",
+    owner: "项目",
+    status: "active",
+    fileHint: "供货单、送货单、活动执行单",
+  },
+  {
+    id: "wf-photo",
+    title: "项目照片",
+    owner: "项目",
+    status: "missing",
+    fileHint: "现场照片、安装照片、活动照片",
+  },
+  {
+    id: "wf-acceptance",
+    title: "验收确认",
+    owner: "项目",
+    status: "missing",
+    fileHint: "验收单、客户确认、交付记录",
+  },
+  {
+    id: "wf-invoice",
+    title: "发票归档",
+    owner: "财务",
+    status: "active",
+    fileHint: "PDF发票 / 电子发票",
+  },
+  {
+    id: "wf-payment",
+    title: "付款凭证",
+    owner: "财务",
+    status: "missing",
+    fileHint: "付款回单 / 银行流水",
+  },
+  {
+    id: "wf-profit",
+    title: "项目利润汇总",
+    owner: "财务",
+    status: "next",
+    fileHint: "成本 / 收入 / 利润汇总",
+  },
+];
+
+function formatAmount(amount?: number) {
+  if (amount == null) return "";
+  return `¥${money.format(amount)}`;
+}
+
+function inferAmount(fileName: string, fallback: number) {
+  const matches = fileName.match(/\d{4,}/g);
+  if (!matches?.length) return fallback;
+  const parsed = Number(matches[matches.length - 1]);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function inferIntakeKind(fileName: string): IntakeKind {
+  const normalized = fileName.toLowerCase();
+  if (normalized.includes("报价") || normalized.includes("quote")) return "quote";
+  if (normalized.includes("合同") || normalized.includes("po") || normalized.includes("contract")) {
+    return "contract";
+  }
+  if (normalized.includes("订单") || normalized.includes("order")) return "order";
+  if (normalized.includes("审批") || normalized.includes("资金") || normalized.includes("approval")) {
+    return "approval";
+  }
+  if (normalized.includes("采购") || normalized.includes("purchase")) return "purchase";
+  if (
+    normalized.includes("照片") ||
+    normalized.includes("现场") ||
+    normalized.includes("photo") ||
+    normalized.includes("image")
+  ) {
+    return "photo";
+  }
+  if (normalized.includes("活动") || normalized.includes("执行") || normalized.includes("event")) {
+    return "activity";
+  }
+  if (normalized.includes("供货") || normalized.includes("送货") || normalized.includes("delivery")) {
+    return "delivery";
+  }
+  return "invoice";
+}
+
+function cellText(cell: SpreadsheetCell) {
+  if (cell == null) return "";
+  if (cell instanceof Date) return cell.toLocaleDateString("zh-CN");
+  return String(cell).trim();
+}
+
+function cellNumber(cell: SpreadsheetCell) {
+  if (typeof cell === "number") return Number.isFinite(cell) ? cell : 0;
+  const value = cellText(cell).replace(/[¥￥,\s]/g, "");
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function findColumn(headers: string[], keywords: string[]) {
+  return headers.findIndex((header) =>
+    keywords.some((keyword) => header.toLowerCase().includes(keyword.toLowerCase())),
+  );
+}
+
+function inferProjectFromText(text: string) {
+  return text.match(/[A-ZＡ-Ｚ]项目|[\u4e00-\u9fa5]{1,8}项目/u)?.[0] ?? "未分项目";
+}
+
+let workflowSeed = 0;
+
+function workflowId(prefix = "wf") {
+  workflowSeed += 1;
+  return `${prefix}-${Date.now().toString(36)}-${workflowSeed}`;
+}
+
+function cloneWorkflowSteps(steps = DEFAULT_WORKFLOW_STEPS) {
+  return steps.map((step) => ({ ...step }));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isWorkflowStatus(value: unknown): value is WorkflowStatus {
+  return typeof value === "string" && WORKFLOW_STATUSES.includes(value as WorkflowStatus);
+}
+
+function statusLabel(status: WorkflowStatus) {
+  const labels: Record<WorkflowStatus, string> = {
+    done: "已归档",
+    active: "进行中",
+    missing: "待补齐",
+    next: "后置",
+  };
+  return labels[status];
+}
+
+function normalizeWorkflowSteps(payload: unknown): WorkflowStep[] {
+  const rawSteps = Array.isArray(payload)
+    ? payload
+    : isRecord(payload) && Array.isArray(payload.steps)
+      ? payload.steps
+      : [];
+
+  return rawSteps
+    .map((item): WorkflowStep | null => {
+      if (!isRecord(item)) return null;
+      const title = typeof item.title === "string" ? item.title.trim() : "";
+      if (!title) return null;
+      return {
+        id:
+          typeof item.id === "string" && item.id.trim()
+            ? item.id.trim()
+            : workflowId("wf-import"),
+        title,
+        owner:
+          typeof item.owner === "string" && item.owner.trim()
+            ? item.owner.trim()
+            : "未分配",
+        status: isWorkflowStatus(item.status) ? item.status : "next",
+        fileHint:
+          typeof item.fileHint === "string" && item.fileHint.trim()
+            ? item.fileHint.trim()
+            : "待补充文件",
+      };
+    })
+    .filter((step): step is WorkflowStep => Boolean(step));
+}
+
+function addGeneratedWorkflowStep(
+  steps: WorkflowStep[],
+  title: string,
+  status: WorkflowStatus,
+  owner: string,
+  fileHint: string,
+) {
+  const normalized = title.replace(/\s/g, "");
+  const exists = steps.some((step) => {
+    const stepTitle = step.title.replace(/\s/g, "");
+    return stepTitle.includes(normalized) || normalized.includes(stepTitle);
+  });
+  if (exists) return;
+  steps.push({
+    id: workflowId("wf-gen"),
+    title,
+    owner,
+    status,
+    fileHint,
+  });
+}
+
+function buildWorkflowFromContext(intakeResult: IntakeResult | null, selectedNode: GraphNode) {
+  const steps = cloneWorkflowSteps();
+  const markByKind: Partial<Record<NodeKind, string[]>> = {
+    quote: ["报价单"],
+    contract: ["合同"],
+    order: ["客户订单"],
+    purchase: ["采购记录"],
+    approval: ["资金审批表"],
+    delivery: ["供货", "送货"],
+    activity: ["供货", "送货"],
+    photo: ["项目照片"],
+    invoice: ["发票归档"],
+    payment: ["付款凭证"],
+  };
+  const matches = markByKind[selectedNode.kind] ?? [];
+
+  const generated: WorkflowStep[] = steps.map((step): WorkflowStep => {
+    if (matches.some((match) => step.title.includes(match))) {
+      const status: WorkflowStatus = selectedNode.kind === "payment" ? "active" : "done";
+      return { ...step, status };
+    }
+    return step;
+  });
+
+  if (intakeResult) {
+    generated.unshift({
+      id: workflowId("wf-source"),
+      title: `线索文件：${intakeResult.source}`,
+      owner: "自动抽取",
+      status: "active",
+      fileHint: intakeResult.mode ?? "上传文件",
+    });
+    intakeResult.gaps.forEach((gap) => {
+      addGeneratedWorkflowStep(generated, gap, "missing", "待分配", "由线索倒推");
+    });
+    intakeResult.next.forEach((next) => {
+      addGeneratedWorkflowStep(generated, next, "next", "系统建议", "后置流程");
+    });
+  } else {
+    addGeneratedWorkflowStep(
+      generated,
+      `${kindLabel(selectedNode.kind)}：${selectedNode.title}`,
+      "active",
+      "当前节点",
+      selectedNode.subtitle || formatAmount(selectedNode.amount) || "沙盘节点",
+    );
+  }
+
+  return generated;
+}
+
+function parsePurchaseRows(rows: SpreadsheetRow[], fileName: string): PurchaseLine[] {
+  const headerIndex = rows.findIndex((row) => row.some((cell) => cellText(cell)));
+  if (headerIndex < 0) return [];
+
+  const headers = rows[headerIndex].map((cell) => cellText(cell));
+  const projectCol = findColumn(headers, ["项目", "project"]);
+  const itemCol = findColumn(headers, ["物品", "品名", "名称", "材料", "item", "material"]);
+  const supplierCol = findColumn(headers, ["供应商", "supplier", "vendor"]);
+  const amountCol = findColumn(headers, ["金额", "合计", "小计", "总价", "amount", "total"]);
+
+  return rows
+    .slice(headerIndex + 1)
+    .map((row) => {
+      const rowText = row.map((cell) => cellText(cell)).filter(Boolean).join(" / ");
+      const amount = amountCol >= 0 ? cellNumber(row[amountCol]) : 0;
+      const project = projectCol >= 0 ? cellText(row[projectCol]) : inferProjectFromText(rowText);
+      const item = itemCol >= 0 ? cellText(row[itemCol]) : rowText.split(" / ")[0] ?? "采购明细";
+      const supplier = supplierCol >= 0 ? cellText(row[supplierCol]) : fileName.includes("供应商甲") ? "供应商甲" : "未识别供应商";
+      return {
+        amount,
+        item: item || "采购明细",
+        project: project || "未分项目",
+        supplier: supplier || "未识别供应商",
+      };
+    })
+    .filter((line) => line.amount > 0 || line.item !== "采购明细");
+}
+
+function normalizeExcelValue(value: unknown): SpreadsheetCell {
+  if (value == null) return null;
+  if (value instanceof Date) return value;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "object") {
+    const record = value as {
+      result?: unknown;
+      richText?: Array<{ text?: string }>;
+      text?: string;
+      hyperlink?: string;
+    };
+    if (record.result != null) return normalizeExcelValue(record.result);
+    if (record.text) return record.text;
+    if (record.richText?.length) return record.richText.map((part) => part.text ?? "").join("");
+    if (record.hyperlink) return record.hyperlink;
+  }
+  return String(value);
+}
+
+async function readWorkbookRows(file: File): Promise<SpreadsheetRow[]> {
+  const ExcelJS = (await import("exceljs")).default;
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await file.arrayBuffer());
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet) return [];
+  const rows: SpreadsheetRow[] = [];
+  worksheet.eachRow({ includeEmpty: false }, (row) => {
+    const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+    rows.push(values.map(normalizeExcelValue));
+  });
+  return rows;
+}
+
+function projectNodeId(project: string) {
+  if (project.includes("A项目")) return "project-a";
+  if (project.includes("B项目")) return "project-b";
+  return "";
+}
+
+function createSpreadsheetPurchaseResult(
+  fileName: string,
+  token: number,
+  rows: SpreadsheetRow[],
+): IntakeResult {
+  const lines = parsePurchaseRows(rows, fileName);
+  if (!lines.length) return createIntakeResult("purchase", fileName, token);
+
+  const compact = isCompactViewport();
+  const suffix = `sheet-${token}`;
+  const totalAmount = lines.reduce((sum, line) => sum + line.amount, 0);
+  const grouped = new Map<string, PurchaseLine[]>();
+  lines.forEach((line) => {
+    const group = grouped.get(line.project) ?? [];
+    group.push(line);
+    grouped.set(line.project, group);
+  });
+
+  const projects = [...grouped.entries()]
+    .map(([project, projectLines]) => ({
+      amount: projectLines.reduce((sum, line) => sum + line.amount, 0),
+      items: projectLines.length,
+      project,
+      supplier: projectLines.find((line) => line.supplier !== "未识别供应商")?.supplier ?? "未识别供应商",
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const core = compact ? { x: 116, y: 42, width: 156 } : { x: 330, y: 42, width: 222 };
+  const purchaseId = `purchase-${suffix}`;
+  const nodes: GraphNode[] = [
+    {
+      id: purchaseId,
+      kind: "purchase",
+      title: fileName,
+      subtitle: `本地解析 ${lines.length} 条明细`,
+      amount: totalAmount,
+      status: "已解析",
+      statusTone: "ok",
+      x: core.x,
+      y: core.y,
+      width: core.width,
+      height: 72,
+    },
+  ];
+  const edges: Edge[] = [{ from: "supplier-a", to: purchaseId, active: true }];
+
+  projects.slice(0, 5).forEach((project, index) => {
+    const splitId = `split-sheet-${index}-${suffix}`;
+    const existingProjectId = projectNodeId(project.project);
+    const x = compact ? 46 + (index % 2) * 146 : 384 + (index % 2) * 166;
+    const y = compact ? 250 + Math.floor(index / 2) * 88 : 360 + Math.floor(index / 2) * 78;
+    const isUnassigned = project.project === "未分项目";
+
+    nodes.push({
+      id: splitId,
+      kind: "split",
+      title: `${project.project}采购`,
+      subtitle: `${project.items}条明细`,
+      amount: project.amount,
+      status: isUnassigned ? "待拆分" : existingProjectId ? "表格拆分" : "新项目",
+      statusTone: isUnassigned ? "warn" : existingProjectId ? "ok" : "muted",
+      x,
+      y,
+      width: compact ? 120 : 150,
+      height: 66,
+    });
+    edges.push({ from: purchaseId, to: splitId, active: true });
+    if (existingProjectId) {
+      edges.push({ from: splitId, to: existingProjectId, active: true });
+    }
+  });
+
+  const unassigned = projects.find((project) => project.project === "未分项目");
+  const gaps = [
+    ...(unassigned ? ["存在未分项目明细"] : []),
+    "分摊依据需人工确认",
+  ];
+  if (unassigned) {
+    const gapId = `missing-unassigned-${suffix}`;
+    nodes.push({
+      id: gapId,
+      kind: "missing",
+      title: "未分项目明细",
+      subtitle: `${unassigned.items}条需确认`,
+      amount: unassigned.amount,
+      status: "待拆分",
+      statusTone: "warn",
+      x: compact ? 180 : 636,
+      y: compact ? 176 : 116,
+      width: compact ? 120 : 154,
+      height: 62,
+    });
+    edges.push({ from: gapId, to: purchaseId, active: true });
+  }
+
+  return {
+    title: "Excel采购记录已解析",
+    source: fileName,
+    mode: "本地 XLSX 解析",
+    summary: `读取 ${lines.length} 条采购明细，按项目金额自动拆分为 ${projects.length} 组。`,
+    clues: [
+      "本地XLSX",
+      `${lines.length}条明细`,
+      `${projects.length}个项目`,
+      formatAmount(totalAmount),
+    ],
+    gaps,
+    next: ["确认项目拆分", "补齐分摊依据", "生成项目成本汇总"],
+    selectedId: purchaseId,
+    nodes,
+    edges,
+  };
+}
+
+function createIntakeResult(kind: IntakeKind, fileName: string, token: number): IntakeResult {
+  const compact = isCompactViewport();
+  const suffix = `${kind}-${token}`;
+  const amount = inferAmount(fileName, kind === "invoice" ? 58000 : kind === "order" ? 246800 : 84400);
+  const coreWidth = compact ? 154 : 214;
+  const supportWidth = compact ? 112 : 154;
+  const splitWidth = compact ? 118 : 146;
+  const layouts = compact
+    ? {
+        core: { x: 120, y: 34 },
+        a: { x: 28, y: 196 },
+        b: { x: 178, y: 188 },
+        c: { x: 96, y: 520 },
+        d: { x: 210, y: 472 },
+      }
+    : {
+        core: { x: 340, y: 42 },
+        a: { x: 126, y: 46 },
+        b: { x: 580, y: 42 },
+        c: { x: 512, y: 406 },
+        d: { x: 664, y: 334 },
+      };
+
+  if (kind === "quote") {
+    const quoteId = `quote-${suffix}`;
+    const confirmId = `missing-confirm-${suffix}`;
+    const contractId = `missing-contract-${suffix}`;
+    return {
+      title: "报价单已接入",
+      source: fileName,
+      summary: "识别到 A项目报价线索，生成客户确认与合同/PO前置缺口。",
+      clues: ["A项目", "报价单", formatAmount(amount), "后置：合同 / 订单"],
+      gaps: ["客户报价确认未归档", "合同或PO未归档"],
+      next: ["生成客户订单", "生成项目预算", "等待资金审批"],
+      selectedId: quoteId,
+      nodes: [
+        {
+          id: quoteId,
+          kind: "quote",
+          title: fileName,
+          subtitle: "线索：A项目 / 报价",
+          amount,
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: confirmId,
+          kind: "missing",
+          title: "客户确认",
+          subtitle: "报价后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: contractId,
+          kind: "missing",
+          title: "合同 / PO",
+          subtitle: "报价后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: quoteId, to: confirmId, active: true },
+        { from: quoteId, to: contractId, active: true },
+        { from: quoteId, to: "project-a", active: true },
+      ],
+    };
+  }
+
+  if (kind === "contract") {
+    const contractId = `contract-${suffix}`;
+    const quoteId = `missing-quote-${suffix}`;
+    const approvalId = `missing-approval-${suffix}`;
+    return {
+      title: "合同已接入",
+      source: fileName,
+      summary: "识别到合同/PO，倒推报价单，并生成资金审批与采购后置流程。",
+      clues: ["A项目", "合同 / PO", formatAmount(amount), "后置：审批 / 采购"],
+      gaps: ["报价单未归档", "资金审批表未发起"],
+      next: ["生成客户订单", "生成采购计划", "等待发票归档"],
+      selectedId: contractId,
+      nodes: [
+        {
+          id: quoteId,
+          kind: "missing",
+          title: "报价单",
+          subtitle: "合同前置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: contractId,
+          kind: "contract",
+          title: fileName,
+          subtitle: "线索：A项目 / 合同",
+          amount,
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: approvalId,
+          kind: "missing",
+          title: "资金审批表",
+          subtitle: "合同后置",
+          status: "待发起",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: quoteId, to: contractId, active: true },
+        { from: contractId, to: approvalId, active: true },
+        { from: contractId, to: "project-a", active: true },
+      ],
+    };
+  }
+
+  if (kind === "order") {
+    const orderId = `order-${suffix}`;
+    const quoteId = `missing-quote-${suffix}`;
+    const contractId = `missing-contract-${suffix}`;
+    return {
+      title: "客户订单已接入",
+      source: fileName,
+      summary: "识别到 A项目订单，倒推报价确认与合同/PO缺口，并挂到项目沙盘。",
+      clues: ["A项目", "客户订单", formatAmount(amount), "后置：开票 / 收款 / 采购"],
+      gaps: ["报价确认未归档", "客户合同或PO未归档"],
+      next: ["生成采购计划", "关联发票与付款节点", "补齐报价确认"],
+      selectedId: orderId,
+      nodes: [
+        {
+          id: quoteId,
+          kind: "missing",
+          title: "报价确认",
+          subtitle: "订单前置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: orderId,
+          kind: "order",
+          title: fileName,
+          subtitle: "线索：A项目 / 客户订单",
+          amount,
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: contractId,
+          kind: "missing",
+          title: "合同 / PO",
+          subtitle: "订单前置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: quoteId, to: orderId, active: true },
+        { from: contractId, to: orderId, active: true },
+        { from: orderId, to: "project-a", active: true },
+        { from: orderId, to: "invoice-main", active: true },
+      ],
+    };
+  }
+
+  if (kind === "approval") {
+    const approvalId = `approval-${suffix}`;
+    const contractId = `missing-contract-${suffix}`;
+    const paymentId = `missing-payment-${suffix}`;
+    return {
+      title: "资金审批表已接入",
+      source: fileName,
+      summary: "识别到付款/资金审批，倒推合同订单，并生成付款凭证后置缺口。",
+      clues: ["A项目", "资金审批", formatAmount(amount), "倒推：合同 / 付款"],
+      gaps: ["对应合同或订单未匹配", "付款凭证未归档"],
+      next: ["索引对应发票", "生成付款凭证缺口", "回写项目成本"],
+      selectedId: approvalId,
+      nodes: [
+        {
+          id: contractId,
+          kind: "missing",
+          title: "合同 / 订单",
+          subtitle: "审批前置",
+          status: "待匹配",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: approvalId,
+          kind: "approval",
+          title: fileName,
+          subtitle: "线索：A项目 / 资金审批",
+          amount,
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: paymentId,
+          kind: "missing",
+          title: "付款凭证",
+          subtitle: "审批后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: contractId, to: approvalId, active: true },
+        { from: approvalId, to: paymentId, active: true },
+        { from: approvalId, to: "project-a", active: true },
+      ],
+    };
+  }
+
+  if (kind === "purchase") {
+    const purchaseId = `purchase-${suffix}`;
+    const splitAId = `split-purchase-a-${suffix}`;
+    const splitBId = `split-purchase-b-${suffix}`;
+    const evidenceId = `missing-split-${suffix}`;
+    return {
+      title: "采购记录已拆线索",
+      source: fileName,
+      summary: "识别到多项目采购，按项目金额拆成 A项目与 B项目成本线索。",
+      clues: ["供应商甲", "多项目采购", "A项目 56,000", "B项目 28,400"],
+      gaps: ["分摊依据未确认"],
+      next: ["确认项目拆分比例", "生成项目成本汇总", "等待供货单或验收单"],
+      selectedId: purchaseId,
+      nodes: [
+        {
+          id: purchaseId,
+          kind: "purchase",
+          title: fileName,
+          subtitle: "线索：供应商甲 / 多项目",
+          amount,
+          status: "待拆分",
+          statusTone: "warn",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: splitAId,
+          kind: "split",
+          title: "A项目采购",
+          subtitle: "亚克力 / 灯箱",
+          amount: 56000,
+          status: "拆分",
+          statusTone: "muted",
+          x: layouts.c.x,
+          y: layouts.c.y,
+          width: splitWidth,
+          height: 66,
+        },
+        {
+          id: splitBId,
+          kind: "split",
+          title: "B项目采购",
+          subtitle: "展架 / 辅料",
+          amount: 28400,
+          status: "拆分",
+          statusTone: "muted",
+          x: layouts.d.x,
+          y: layouts.d.y,
+          width: splitWidth,
+          height: 66,
+        },
+        {
+          id: evidenceId,
+          kind: "missing",
+          title: "分摊依据",
+          subtitle: "采购前置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: "supplier-a", to: purchaseId, active: true },
+        { from: evidenceId, to: purchaseId, active: true },
+        { from: purchaseId, to: splitAId, active: true },
+        { from: purchaseId, to: splitBId, active: true },
+        { from: splitAId, to: "project-a", active: true },
+        { from: splitBId, to: "project-b", active: true },
+      ],
+    };
+  }
+
+  if (kind === "delivery") {
+    const deliveryId = `delivery-${suffix}`;
+    const splitAId = `split-delivery-a-${suffix}`;
+    const splitBId = `split-delivery-b-${suffix}`;
+    const acceptanceId = `missing-acceptance-${suffix}`;
+    return {
+      title: "供货单需要项目拆分",
+      source: fileName,
+      summary: "识别到供应商供货单含多项目物料，生成 A/B 项目供货拆分与验收缺口。",
+      clues: ["供应商甲", "多项目供货", "A项目 4项", "B项目 2项"],
+      gaps: ["B项目验收单未归档", "拆分确认未完成"],
+      next: ["拖动拆分气泡调整位置", "补齐验收单", "回写项目成本"],
+      selectedId: deliveryId,
+      nodes: [
+        {
+          id: deliveryId,
+          kind: "delivery",
+          title: fileName,
+          subtitle: "线索：供应商甲 / 多项目",
+          amount,
+          status: "需拆分",
+          statusTone: "warn",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: splitAId,
+          kind: "split",
+          title: "A项目供货",
+          subtitle: "4条明细",
+          amount: 61200,
+          status: "已匹配",
+          statusTone: "ok",
+          x: layouts.c.x,
+          y: layouts.c.y,
+          width: splitWidth,
+          height: 66,
+        },
+        {
+          id: splitBId,
+          kind: "split",
+          title: "B项目供货",
+          subtitle: "2条明细",
+          amount: 23200,
+          status: "待确认",
+          statusTone: "warn",
+          x: layouts.d.x,
+          y: layouts.d.y,
+          width: splitWidth,
+          height: 66,
+        },
+        {
+          id: acceptanceId,
+          kind: "missing",
+          title: "B项目验收单",
+          subtitle: "供货后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: "supplier-a", to: deliveryId, active: true },
+        { from: deliveryId, to: splitAId, active: true },
+        { from: deliveryId, to: splitBId, active: true },
+        { from: splitAId, to: "project-a", active: true },
+        { from: splitBId, to: "project-b", active: true },
+        { from: splitBId, to: acceptanceId, active: true },
+      ],
+    };
+  }
+
+  if (kind === "activity") {
+    const activityId = `activity-${suffix}`;
+    const photoId = `missing-photo-${suffix}`;
+    const acceptanceId = `missing-acceptance-${suffix}`;
+    return {
+      title: "送货/活动执行单已接入",
+      source: fileName,
+      summary: "识别到交付执行线索，生成项目照片与验收确认缺口。",
+      clues: ["A项目", "送货 / 活动执行", formatAmount(amount), "后置：照片 / 验收"],
+      gaps: ["项目照片未归档", "验收确认未归档"],
+      next: ["归档现场照片", "生成验收证据包", "回写项目进度"],
+      selectedId: activityId,
+      nodes: [
+        {
+          id: activityId,
+          kind: "activity",
+          title: fileName,
+          subtitle: "线索：A项目 / 交付执行",
+          amount,
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: photoId,
+          kind: "missing",
+          title: "项目照片",
+          subtitle: "执行后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: acceptanceId,
+          kind: "missing",
+          title: "验收确认",
+          subtitle: "执行后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: activityId, to: photoId, active: true },
+        { from: activityId, to: acceptanceId, active: true },
+        { from: activityId, to: "project-a", active: true },
+      ],
+    };
+  }
+
+  if (kind === "photo") {
+    const photoId = `photo-${suffix}`;
+    const deliveryId = `missing-delivery-${suffix}`;
+    const acceptanceId = `missing-acceptance-${suffix}`;
+    return {
+      title: "项目照片已接入",
+      source: fileName,
+      summary: "识别到现场照片，可作为交付证据，倒推送货/活动执行单与验收确认。",
+      clues: ["A项目", "项目照片", "交付证据", "倒推：执行 / 验收"],
+      gaps: ["送货或活动执行单未归档", "验收确认未归档"],
+      next: ["关联项目节点", "生成验收证据包", "等待财务归档"],
+      selectedId: photoId,
+      nodes: [
+        {
+          id: deliveryId,
+          kind: "missing",
+          title: "送货/执行单",
+          subtitle: "照片前置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.a.x,
+          y: layouts.a.y,
+          width: supportWidth,
+          height: 62,
+        },
+        {
+          id: photoId,
+          kind: "photo",
+          title: fileName,
+          subtitle: "线索：A项目 / 现场照片",
+          status: "已识别",
+          statusTone: "ok",
+          x: layouts.core.x,
+          y: layouts.core.y,
+          width: coreWidth,
+          height: 72,
+        },
+        {
+          id: acceptanceId,
+          kind: "missing",
+          title: "验收确认",
+          subtitle: "照片后置",
+          status: "待补齐",
+          statusTone: "warn",
+          x: layouts.b.x,
+          y: layouts.b.y,
+          width: supportWidth,
+          height: 62,
+        },
+      ],
+      edges: [
+        { from: deliveryId, to: photoId, active: true },
+        { from: photoId, to: acceptanceId, active: true },
+        { from: photoId, to: "project-a", active: true },
+      ],
+    };
+  }
+
+  const invoiceId = `invoice-${suffix}`;
+  const orderGapId = `missing-order-${suffix}`;
+  const paymentGapId = `missing-payment-${suffix}`;
+  return {
+    title: "发票已倒推流程",
+    source: fileName,
+    summary: "从发票金额和供应商线索倒推订单、验收与付款申请缺口。",
+    clues: ["供应商甲", "A项目候选", formatAmount(amount), "倒推：订单 / 验收 / 付款"],
+    gaps: ["对应订单未归档", "付款申请未发起"],
+    next: ["索引同供应商发票", "补齐订单", "生成付款申请"],
+    selectedId: invoiceId,
+    nodes: [
+      {
+        id: orderGapId,
+        kind: "missing",
+        title: "对应订单",
+        subtitle: "发票前置",
+        status: "待补齐",
+        statusTone: "warn",
+        x: layouts.a.x,
+        y: layouts.a.y,
+        width: supportWidth,
+        height: 62,
+      },
+      {
+        id: invoiceId,
+        kind: "invoice",
+        title: fileName,
+        subtitle: "线索：供应商甲 / A项目候选",
+        amount,
+        status: "待核验",
+        statusTone: "warn",
+        x: layouts.core.x,
+        y: layouts.core.y,
+        width: coreWidth,
+        height: 72,
+      },
+      {
+        id: paymentGapId,
+        kind: "missing",
+        title: "付款申请",
+        subtitle: "发票后置",
+        status: "待生成",
+        statusTone: "warn",
+        x: layouts.b.x,
+        y: layouts.b.y,
+        width: supportWidth,
+        height: 62,
+      },
+    ],
+    edges: [
+      { from: "supplier-a", to: invoiceId, active: true },
+      { from: orderGapId, to: invoiceId, active: true },
+      { from: invoiceId, to: paymentGapId, active: true },
+      { from: invoiceId, to: "project-a", active: true },
+    ],
+  };
+}
+
+function amountSize(amount: number, values: number[]) {
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const t = (amount - min) / Math.max(1, max - min);
+  return {
+    width: Math.round(104 + t * 72),
+    height: Math.round(58 + t * 26),
+  };
+}
+
+function createCloudNodes(scope: IndexScope, anchor: GraphNode): GraphNode[] {
+  const dataset = DATASETS[scope];
+  const values = dataset.items.map((item) => item.amount);
+  const compact = isCompactViewport();
+  const radius = compact ? 132 : dataset.items.length > 5 ? 244 : 214;
+  return dataset.items.map((item, index) => {
+    const size = amountSize(item.amount, values);
+    const width = compact ? Math.round(size.width * 0.7) : size.width;
+    const height = compact ? Math.round(size.height * 0.78) : size.height;
+    const angle = -Math.PI / 2 + index * ((Math.PI * 2) / dataset.items.length);
+    const orbit = radius + (index % 2) * (compact ? 14 : 30);
+    return {
+      id: `cloud-${scope}-${index}`,
+      kind: "cloud",
+      title: item.label,
+      amount: item.amount,
+      status: item.status,
+      statusTone: item.tone ?? "muted",
+      x: anchor.x + anchor.width / 2 + Math.cos(angle) * orbit - width / 2,
+      y: anchor.y + anchor.height / 2 + Math.sin(angle) * orbit * 0.68 - height / 2,
+      width,
+      height,
+    };
+  });
+}
+
+function nodeCenter(node: GraphNode) {
+  return {
+    x: node.x + node.width / 2,
+    y: node.y + node.height / 2,
+  };
+}
+
+function edgePath(from: GraphNode, to: GraphNode) {
+  const a = nodeCenter(from);
+  const b = nodeCenter(to);
+  return `M ${a.x} ${a.y} C ${(a.x + b.x) / 2} ${a.y}, ${(a.x + b.x) / 2} ${b.y}, ${b.x} ${b.y}`;
+}
+
+function nodeMatchesLayer(node: GraphNode, layer: LayerLabel) {
+  if (layer === "沙盘") return true;
+  if (layer === "项目") return node.kind === "project";
+  if (layer === "收入") {
+    return ["project", "quote", "contract", "order", "invoice", "payment"].includes(node.kind);
+  }
+  if (layer === "成本") {
+    return ["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(node.kind);
+  }
+  if (layer === "发票") return node.kind === "invoice" || node.kind === "cloud";
+  if (layer === "缺口") return node.kind === "missing" || node.statusTone === "warn";
+  return node.kind === "cloud" || node.kind === "invoice";
+}
+
+function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
+  if (layer === "项目") {
+    return [...nodes]
+      .filter((node) => node.kind === "project")
+      .sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0))[0]?.id ?? "project-a";
+  }
+  return nodes.find((node) => nodeMatchesLayer(node, layer))?.id ?? "invoice-main";
+}
+
+export function App() {
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const workflowInputRef = useRef<HTMLInputElement | null>(null);
+  const intakeCounterRef = useRef(0);
+  const [nodes, setNodes] = useState<GraphNode[]>(initialNodesForViewport);
+  const [dynamicEdges, setDynamicEdges] = useState<Edge[]>([]);
+  const [importedIds, setImportedIds] = useState<string[]>([]);
+  const [intakeResult, setIntakeResult] = useState<IntakeResult | null>(null);
+  const [workflowSteps, setWorkflowSteps] = useState<WorkflowStep[]>(() => cloneWorkflowSteps());
+  const [workflowEditing, setWorkflowEditing] = useState(false);
+  const [workflowExportText, setWorkflowExportText] = useState("");
+  const [activeScope, setActiveScope] = useState<IndexScope | null>(null);
+  const [activeIndexAnchorId, setActiveIndexAnchorId] = useState("invoice-main");
+  const [selectedNodeId, setSelectedNodeId] = useState("invoice-main");
+  const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [activeLayer, setActiveLayer] = useState<LayerLabel>("沙盘");
+  const [manualLayerView, setManualLayerView] = useState(false);
+  const [topTool, setTopTool] = useState<TopTool>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [log, setLog] = useState([
+    "线索：A项目",
+    "线索：供应商甲",
+    "线索：2026年5月",
+    "线索：¥12,800",
+  ]);
+
+  const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const selectedNode = nodeMap.get(selectedNodeId) ?? nodeMap.get("invoice-main")!;
+  const activeDataset = activeScope ? DATASETS[activeScope] : null;
+  const activeLayerCount = nodes.filter((node) => nodeMatchesLayer(node, activeLayer)).length;
+  const workflowMissingCount = workflowSteps.filter((step) => step.status === "missing").length;
+
+  const edges = useMemo<Edge[]>(() => {
+    const cloudEdges = nodes
+      .filter((node) => node.kind === "cloud")
+      .map<Edge>((node) => ({ from: activeIndexAnchorId, to: node.id, active: true }));
+    return [...BASE_EDGES, ...dynamicEdges, ...cloudEdges];
+  }, [activeIndexAnchorId, dynamicEdges, nodes]);
+
+  const moveNode = useCallback((id: string, x: number, y: number) => {
+    setNodes((current) =>
+      current.map((node) => (node.id === id ? { ...node, x, y } : node)),
+    );
+  }, []);
+
+  const mountIntakeResult = useCallback((result: IntakeResult, kind: IntakeKind, token: number) => {
+    const drift = isCompactViewport() ? (token % 3) * 8 : (token % 4) * 14;
+    const shiftedNodes = result.nodes.map((node) => ({
+      ...node,
+      x: node.x + drift,
+      y: node.y + drift,
+    }));
+    const shiftedResult = { ...result, nodes: shiftedNodes };
+
+    setNodes((current) => [
+      ...current.filter((node) => node.kind !== "cloud"),
+      ...shiftedNodes,
+    ]);
+    setDynamicEdges((current) => [...current, ...result.edges]);
+    setImportedIds((current) => [...current, ...shiftedNodes.map((node) => node.id)]);
+    setIntakeResult(shiftedResult);
+    setSelectedNodeId(result.selectedId);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setManualLayerView(false);
+    setActiveLayer(
+      ["purchase", "delivery", "activity", "photo", "approval"].includes(kind)
+        ? "成本"
+        : ["quote", "contract", "order", "invoice"].includes(kind)
+          ? "收入"
+          : "沙盘",
+    );
+    setLog(result.clues.slice(0, 4));
+  }, []);
+
+  const addIntakeResult = useCallback((kind: IntakeKind, fileName: string) => {
+    const token = ++intakeCounterRef.current;
+    mountIntakeResult(createIntakeResult(kind, fileName, token), kind, token);
+  }, [mountIntakeResult]);
+
+  const addSampleSpreadsheet = useCallback(() => {
+    const token = ++intakeCounterRef.current;
+    mountIntakeResult(
+      createSpreadsheetPurchaseResult("采购记录_真实表格样例.xlsx", token, DEMO_PURCHASE_ROWS),
+      "purchase",
+      token,
+    );
+  }, [mountIntakeResult]);
+
+  const importFiles = useCallback(async (files: File[]) => {
+    for (const file of files.slice(0, 4)) {
+      const kind = inferIntakeKind(file.name);
+      const token = ++intakeCounterRef.current;
+      if (kind === "purchase" && file.name.toLowerCase().endsWith(".xlsx")) {
+        try {
+          const rows = await readWorkbookRows(file);
+          mountIntakeResult(createSpreadsheetPurchaseResult(file.name, token, rows), kind, token);
+        } catch {
+          mountIntakeResult(createIntakeResult(kind, file.name, token), kind, token);
+        }
+      } else {
+        mountIntakeResult(createIntakeResult(kind, file.name, token), kind, token);
+      }
+    }
+  }, [mountIntakeResult]);
+
+  const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
+    void importFiles(Array.from(event.currentTarget.files ?? []));
+    event.currentTarget.value = "";
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDraggingFiles(false);
+    void importFiles(Array.from(event.dataTransfer.files));
+  };
+
+  const clearImported = () => {
+    const imported = new Set(importedIds);
+    setNodes((current) => current.filter((node) => !imported.has(node.id) && node.kind !== "cloud"));
+    setDynamicEdges((current) =>
+      current.filter((edge) => !imported.has(edge.from) && !imported.has(edge.to)),
+    );
+    setImportedIds([]);
+    setIntakeResult(null);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setManualLayerView(false);
+    setSelectedNodeId("invoice-main");
+    setLog(["线索：A项目", "线索：供应商甲", "线索：2026年5月", "线索：¥12,800"]);
+  };
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>, node: GraphNode) => {
+    if (event.button !== 0) return;
+    setContextMenu(null);
+    setSelectedNodeId(node.id);
+    setDragState({
+      id: node.id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      nodeX: node.x,
+      nodeY: node.y,
+    });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragState) return;
+    moveNode(
+      dragState.id,
+      dragState.nodeX + event.clientX - dragState.startX,
+      dragState.nodeY + event.clientY - dragState.startY,
+    );
+  };
+
+  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragState) return;
+    try {
+      event.currentTarget.releasePointerCapture(dragState.pointerId);
+    } catch {
+      // Pointer capture can already be released by the browser if the pointer leaves.
+    }
+    setDragState(null);
+  };
+
+  const openContextMenu = (event: React.MouseEvent, node: GraphNode) => {
+    if (node.kind !== "invoice") return;
+    event.preventDefault();
+    setSelectedNodeId(node.id);
+    setContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      nodeId: node.id,
+    });
+  };
+
+  const applyIndex = (scope: IndexScope, anchorId = contextMenu?.nodeId ?? "invoice-main") => {
+    const anchor = nodeMap.get(anchorId) ?? nodeMap.get("invoice-main")!;
+    const cloudNodes = createCloudNodes(scope, anchor);
+    const dataset = DATASETS[scope];
+    setNodes((current) => [
+      ...current.filter((node) => node.kind !== "cloud"),
+      ...cloudNodes,
+    ]);
+    setActiveScope(scope);
+    setActiveIndexAnchorId(anchor.id);
+    setManualLayerView(false);
+    setContextMenu(null);
+    setSelectedNodeId(cloudNodes[0]?.id ?? anchor.id);
+    setLog([
+      `触发：${dataset.trigger}`,
+      `索引：${dataset.title}`,
+      "权重：金额",
+      "状态：角标",
+    ]);
+  };
+
+  const runIndex = (scope: IndexScope) => {
+    applyIndex(scope);
+  };
+
+  const handleLayerSelect = (layer: LayerLabel) => {
+    setContextMenu(null);
+    setActiveLayer(layer);
+
+    if (layer === "沙盘") {
+      setManualLayerView(false);
+      setSelectedNodeId("invoice-main");
+      setLog(["视图：自由沙盘", "节点可拖拽", "右键发票索引", "Excel可解析"]);
+      return;
+    }
+
+    if (layer === "索引云") {
+      setManualLayerView(false);
+      applyIndex("project", "invoice-main");
+      setLog(["视图：索引云", "触发：A项目发票", "权重：金额", "状态：角标"]);
+      return;
+    }
+
+    if (layer === "成本" && !nodes.some((node) => ["purchase", "split"].includes(node.kind))) {
+      addSampleSpreadsheet();
+      return;
+    }
+
+    const focusId = layerFallbackNode(nodes, layer);
+    setManualLayerView(true);
+    setSelectedNodeId(focusId);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+
+    const layerLogs: Record<Exclude<LayerLabel, "沙盘" | "索引云">, string[]> = {
+      项目: ["视图：项目", "按项目金额聚焦", "框选可汇总", "线索继续展开"],
+      收入: ["视图：收入", "项目金额高亮", "订单 / 发票 / 回款", "后续支持框选汇总"],
+      成本: ["视图：成本", "采购 / 供货 / 拆分", "项目成本线索", "可导入Excel"],
+      发票: ["视图：发票", "右键可索引", "可倒推订单", "可生成付款缺口"],
+      缺口: ["视图：缺口", "待补齐前置", "待确认拆分", "待生成后置"],
+    };
+    setLog(layerLogs[layer]);
+  };
+
+  const clearCloud = () => {
+    setNodes((current) => current.filter((node) => node.kind !== "cloud"));
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setManualLayerView(false);
+    setSelectedNodeId("invoice-main");
+    setLog(["线索：A项目", "线索：供应商甲", "线索：2026年5月", "线索：¥12,800"]);
+  };
+
+  const openTopTool = (tool: Exclude<TopTool, null>) => {
+    setContextMenu(null);
+    setTopTool((current) => (current === tool ? null : tool));
+    if (tool === "deepseek") {
+      setLog(["模型：DeepSeek", "云端API / 本地模型", "用于线索抽取", "文件不自动上传"]);
+      return;
+    }
+    setLog(["图谱：Local graph", `${nodes.length}个节点`, `${edges.length}条关系`, "本地优先"]);
+  };
+
+  const generateWorkflow = () => {
+    const generated = buildWorkflowFromContext(intakeResult, selectedNode);
+    const missingCount = generated.filter((step) => step.status === "missing").length;
+    setWorkflowSteps(generated);
+    setWorkflowEditing(false);
+    setWorkflowExportText("");
+    setManualLayerView(true);
+    setActiveLayer(missingCount ? "缺口" : "沙盘");
+    setLog([
+      "工作流：已生成",
+      `${generated.length}个节点`,
+      `${missingCount}项待补齐`,
+      "可编辑 / 导出",
+    ]);
+  };
+
+  const importWorkflowFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+
+    try {
+      const parsed = JSON.parse(await file.text());
+      const steps = normalizeWorkflowSteps(parsed);
+      if (!steps.length) throw new Error("empty workflow");
+      setWorkflowSteps(steps);
+      setWorkflowEditing(false);
+      setWorkflowExportText("");
+      setLog(["工作流：已导入", file.name, `${steps.length}个节点`, "可继续编辑"]);
+    } catch {
+      setLog(["工作流导入失败", "需要JSON", "支持 steps 数组", "保留当前流程"]);
+    }
+  };
+
+  const exportWorkflow = () => {
+    const payload = {
+      name: "赛博office工作流",
+      exportedAt: new Date().toISOString(),
+      steps: workflowSteps,
+    };
+    setWorkflowExportText(JSON.stringify(payload, null, 2));
+    setLog(["工作流：已导出", `${workflowSteps.length}个节点`, `${workflowMissingCount}项待补齐`, "JSON"]);
+  };
+
+  const updateWorkflowStep = (id: string, patch: Partial<WorkflowStep>) => {
+    setWorkflowExportText("");
+    setWorkflowSteps((current) =>
+      current.map((step) => (step.id === id ? { ...step, ...patch } : step)),
+    );
+  };
+
+  const addWorkflowStep = () => {
+    setWorkflowExportText("");
+    setWorkflowEditing(true);
+    setWorkflowSteps((current) => [
+      ...current,
+      {
+        id: workflowId("wf-manual"),
+        title: "新工作项",
+        owner: "待定",
+        status: "next",
+        fileHint: "待补充文件",
+      },
+    ]);
+  };
+
+  const removeWorkflowStep = (id: string) => {
+    setWorkflowExportText("");
+    setWorkflowSteps((current) => current.filter((step) => step.id !== id));
+  };
+
+  return (
+    <div
+      className="app-shell"
+      onClick={() => {
+        setContextMenu(null);
+        setTopTool(null);
+      }}
+    >
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" />
+          <div>
+            <strong>赛博office</strong>
+            <span>自由业务沙盘</span>
+          </div>
+        </div>
+        <div className="command">
+          <Search size={15} />
+          <span>
+            {topTool === "deepseek"
+              ? "DeepSeek接入 · 云端/本地整理引擎"
+              : topTool === "graph"
+              ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
+              : activeDataset
+              ? `${activeDataset.title} · 金额越大显示越大`
+              : manualLayerView
+              ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
+              : intakeResult
+              ? `${intakeResult.title} · ${intakeResult.gaps.length}个缺口待补齐`
+              : activeLayer === "沙盘"
+              ? "A项目发票 · 上下文索引待命"
+              : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`}
+          </span>
+        </div>
+        <div className="model-row">
+          <button
+            className={`model-chip ${topTool === "deepseek" ? "active" : ""}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openTopTool("deepseek");
+            }}
+            type="button"
+          >
+            DeepSeek ready
+          </button>
+          <button
+            className={`model-chip ${topTool === "graph" ? "active" : ""}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openTopTool("graph");
+            }}
+            type="button"
+          >
+            Local graph
+          </button>
+        </div>
+      </header>
+
+      {topTool && (
+        <TopToolPanel
+          edgeCount={edges.length}
+          nodeCount={nodes.length}
+          tool={topTool}
+        />
+      )}
+
+      <main className="workspace">
+        <aside className="rail">
+          {layers.map(({ label, icon: Icon }) => (
+            <button
+              aria-pressed={activeLayer === label}
+              className={`layer-button ${activeLayer === label ? "active" : ""}`}
+              key={label}
+              onClick={(event) => {
+                event.stopPropagation();
+                handleLayerSelect(label);
+              }}
+              type="button"
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </aside>
+
+        <section className="sandbox" ref={canvasRef}>
+          <IntakeDock
+            fileInputRef={fileInputRef}
+            isDraggingFiles={isDraggingFiles}
+            onDragState={setIsDraggingFiles}
+            onDrop={handleDrop}
+            onFileInput={handleFileInput}
+            onPickFiles={() => fileInputRef.current?.click()}
+            onPreset={(preset) => addIntakeResult(preset.kind, preset.fileName)}
+            onSampleSheet={addSampleSpreadsheet}
+          />
+
+          <svg className="edge-layer" aria-hidden="true">
+            {edges.map((edge, index) => {
+              const from = nodeMap.get(edge.from);
+              const to = nodeMap.get(edge.to);
+              if (!from || !to) return null;
+              return (
+                <path
+                  className={`edge ${edge.active ? "active" : ""}`}
+                  d={edgePath(from, to)}
+                  key={`${edge.from}-${edge.to}-${index}`}
+                />
+              );
+            })}
+          </svg>
+
+          <div className="soft-selection" />
+
+          {nodes.map((node) => (
+            <GraphBubble
+              dimmed={activeLayer !== "沙盘" && !nodeMatchesLayer(node, activeLayer)}
+              dragging={dragState?.id === node.id}
+              emphasized={activeLayer !== "沙盘" && nodeMatchesLayer(node, activeLayer)}
+              key={node.id}
+              node={node}
+              onContextMenu={openContextMenu}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              selected={selectedNodeId === node.id}
+            />
+          ))}
+
+          {contextMenu && (
+            <ContextMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              onRun={runIndex}
+            />
+          )}
+        </section>
+
+        <aside className="inspector">
+          <section className="panel">
+            <div className="panel-title">
+              <BrainCircuit size={17} />
+              <h2>{intakeResult?.title ?? activeDataset?.title ?? "上下文索引"}</h2>
+            </div>
+            <p>
+              {intakeResult?.summary ??
+                activeDataset?.subtitle ??
+                "右键发票文件，选择同项目、本月、同供应商或缺付款凭证索引。"}
+            </p>
+          </section>
+
+          <section className="panel">
+            <div className="panel-title">
+              <WandSparkles size={17} />
+              <h2>线索抽取</h2>
+            </div>
+            {intakeResult ? (
+              <>
+                <div className="source-file">{intakeResult.source}</div>
+                {intakeResult.mode && <div className="parse-mode">{intakeResult.mode}</div>}
+                <ClueChips items={intakeResult.clues} />
+                <MiniList icon="缺" items={intakeResult.gaps} tone="warn" />
+                <MiniList icon="后" items={intakeResult.next} tone="ok" />
+                <button className="ghost-button" onClick={clearImported} type="button">
+                  清理导入线索
+                </button>
+              </>
+            ) : (
+              <p>把报价单、合同、订单、采购、资金审批、供货/活动、照片或发票丢进沙盘，系统会生成前置缺口和后置流程。</p>
+            )}
+          </section>
+
+          <WorkflowPanel
+            editing={workflowEditing}
+            exportText={workflowExportText}
+            inputRef={workflowInputRef}
+            missingCount={workflowMissingCount}
+            onAddStep={addWorkflowStep}
+            onExport={exportWorkflow}
+            onGenerate={generateWorkflow}
+            onImport={importWorkflowFile}
+            onPickImport={() => workflowInputRef.current?.click()}
+            onRemoveStep={removeWorkflowStep}
+            onToggleEditing={() => setWorkflowEditing((current) => !current)}
+            onUpdateStep={updateWorkflowStep}
+            steps={workflowSteps}
+          />
+
+          <section className="panel">
+            <Metric label="当前节点" value={selectedNode.title} />
+            <Metric label="金额" value={formatAmount(selectedNode.amount) || "无金额"} />
+            <Metric label="状态" value={selectedNode.status ?? "已关联"} />
+            <Metric label="类型" value={kindLabel(selectedNode.kind)} />
+          </section>
+
+          <section className="panel">
+            <div className="panel-title">
+              <Sparkles size={17} />
+              <h2>索引结果</h2>
+            </div>
+            <p>
+              {activeDataset
+                ? `${activeDataset.items.length} 个结果。气泡大小只按金额计算，状态只做角标。`
+                : "暂无索引云。"}
+            </p>
+            {activeDataset && (
+              <button className="ghost-button" onClick={clearCloud} type="button">
+                清空索引云
+              </button>
+            )}
+          </section>
+        </aside>
+      </main>
+
+      <footer className="statusbar">
+        <div>
+          {log.map((item) => (
+            <span key={item}>{item}</span>
+          ))}
+        </div>
+        <strong>金额权重 · 状态角标 · 全节点可拖拽</strong>
+      </footer>
+    </div>
+  );
+}
+
+function IntakeDock({
+  fileInputRef,
+  isDraggingFiles,
+  onDragState,
+  onDrop,
+  onFileInput,
+  onPickFiles,
+  onPreset,
+  onSampleSheet,
+}: {
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  isDraggingFiles: boolean;
+  onDragState: (active: boolean) => void;
+  onDrop: (event: React.DragEvent<HTMLDivElement>) => void;
+  onFileInput: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onPickFiles: () => void;
+  onPreset: (preset: IntakePreset) => void;
+  onSampleSheet: () => void;
+}) {
+  return (
+    <div
+      className={`intake-dock ${isDraggingFiles ? "dragging" : ""}`}
+      onClick={(event) => event.stopPropagation()}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        onDragState(true);
+      }}
+      onDragLeave={(event) => {
+        event.preventDefault();
+        onDragState(false);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={onDrop}
+    >
+      <div className="intake-head">
+        <span>
+          <Upload size={15} />
+        </span>
+        <div>
+          <strong>投放文件</strong>
+          <small>本地模拟抽取线索</small>
+        </div>
+      </div>
+      <button className="drop-line" onClick={onPickFiles} type="button">
+        拖入 word / excel / pdf / 图片，或点击选择
+      </button>
+      <div className="preset-row">
+        {INTAKE_PRESETS.map((preset) => (
+          <button key={preset.kind} onClick={() => onPreset(preset)} type="button">
+            {preset.label}
+          </button>
+        ))}
+        <button className="sample-sheet" onClick={onSampleSheet} type="button">
+          Excel样表
+        </button>
+      </div>
+      <input
+        accept=".doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.pdf"
+        hidden
+        multiple
+        onChange={onFileInput}
+        ref={fileInputRef}
+        type="file"
+      />
+    </div>
+  );
+}
+
+function TopToolPanel({
+  edgeCount,
+  nodeCount,
+  tool,
+}: {
+  edgeCount: number;
+  nodeCount: number;
+  tool: Exclude<TopTool, null>;
+}) {
+  const isDeepSeek = tool === "deepseek";
+  return (
+    <div className="top-tool-panel" onClick={(event) => event.stopPropagation()}>
+      <div className="panel-title">
+        {isDeepSeek ? <BrainCircuit size={17} /> : <Network size={17} />}
+        <h2>{isDeepSeek ? "DeepSeek 接入" : "Local graph"}</h2>
+      </div>
+      <p>
+        {isDeepSeek
+          ? "用于文件线索抽取、缺口判断、项目拆分建议。当前 demo 先保留本地解析，后续再接 API Key。"
+          : "当前沙盘关系图在浏览器本地运行，可继续扩展为 IndexedDB 持久化和节点导出。"}
+      </p>
+      <div className="tool-grid">
+        {isDeepSeek ? (
+          <>
+            <span>云端 API</span>
+            <strong>待配置</strong>
+            <span>本地模型</span>
+            <strong>可接 Ollama</strong>
+            <span>文件策略</span>
+            <strong>本地优先</strong>
+          </>
+        ) : (
+          <>
+            <span>节点</span>
+            <strong>{nodeCount}</strong>
+            <span>关系</span>
+            <strong>{edgeCount}</strong>
+            <span>存储</span>
+            <strong>当前会话</strong>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WorkflowPanel({
+  editing,
+  exportText,
+  inputRef,
+  missingCount,
+  onAddStep,
+  onExport,
+  onGenerate,
+  onImport,
+  onPickImport,
+  onRemoveStep,
+  onToggleEditing,
+  onUpdateStep,
+  steps,
+}: {
+  editing: boolean;
+  exportText: string;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  missingCount: number;
+  onAddStep: () => void;
+  onExport: () => void;
+  onGenerate: () => void;
+  onImport: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onPickImport: () => void;
+  onRemoveStep: (id: string) => void;
+  onToggleEditing: () => void;
+  onUpdateStep: (id: string, patch: Partial<WorkflowStep>) => void;
+  steps: WorkflowStep[];
+}) {
+  const exportHref = exportText
+    ? `data:application/json;charset=utf-8,${encodeURIComponent(exportText)}`
+    : "";
+
+  return (
+    <section className="panel workflow-panel">
+      <div className="panel-title">
+        <GitBranch size={17} />
+        <h2>工作流</h2>
+      </div>
+      <div className="workflow-summary">
+        <span>{steps.length}步</span>
+        <span>{missingCount}项待补齐</span>
+      </div>
+      <div className="workflow-actions">
+        <button onClick={onPickImport} type="button">
+          导入
+        </button>
+        <button onClick={onGenerate} type="button">
+          生成
+        </button>
+        <button onClick={onToggleEditing} type="button">
+          {editing ? "完成" : "编辑"}
+        </button>
+        <button onClick={onExport} type="button">
+          导出
+        </button>
+      </div>
+      <input
+        accept=".json,application/json"
+        hidden
+        onChange={onImport}
+        ref={inputRef}
+        type="file"
+      />
+
+      {editing ? (
+        <>
+          <div className="workflow-list workflow-edit-list">
+            {steps.map((step) => (
+              <div className="workflow-step workflow-step-edit" key={step.id}>
+                <div className="workflow-edit-grid">
+                  <input
+                    aria-label="流程标题"
+                    onChange={(event) => onUpdateStep(step.id, { title: event.currentTarget.value })}
+                    value={step.title}
+                  />
+                  <input
+                    aria-label="负责人"
+                    onChange={(event) => onUpdateStep(step.id, { owner: event.currentTarget.value })}
+                    value={step.owner}
+                  />
+                  <select
+                    aria-label="状态"
+                    onChange={(event) => {
+                      const nextStatus = event.currentTarget.value;
+                      if (isWorkflowStatus(nextStatus)) {
+                        onUpdateStep(step.id, { status: nextStatus });
+                      }
+                    }}
+                    value={step.status}
+                  >
+                    {WORKFLOW_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {statusLabel(status)}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="文件提示"
+                    onChange={(event) =>
+                      onUpdateStep(step.id, { fileHint: event.currentTarget.value })
+                    }
+                    value={step.fileHint}
+                  />
+                </div>
+                <button className="small-button danger-button" onClick={() => onRemoveStep(step.id)} type="button">
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+          <button className="ghost-button" onClick={onAddStep} type="button">
+            添加工作项
+          </button>
+        </>
+      ) : (
+        <div className="workflow-list">
+          {steps.map((step, index) => (
+            <div className="workflow-step" key={step.id}>
+              <span className="workflow-index">{index + 1}</span>
+              <div>
+                <div className="workflow-step-head">
+                  <strong>{step.title}</strong>
+                  <i className={`workflow-status workflow-status-${step.status}`}>
+                    {statusLabel(step.status)}
+                  </i>
+                </div>
+                <small>{step.owner} · {step.fileHint}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {exportText && (
+        <div className="workflow-export">
+          <textarea aria-label="导出JSON" readOnly value={exportText} />
+          <a download="cyber-office-workflow.json" href={exportHref}>
+            下载JSON
+          </a>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GraphBubble({
+  dimmed,
+  dragging,
+  emphasized,
+  node,
+  onContextMenu,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  selected,
+}: {
+  dimmed: boolean;
+  dragging: boolean;
+  emphasized: boolean;
+  node: GraphNode;
+  onContextMenu: (event: React.MouseEvent, node: GraphNode) => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>, node: GraphNode) => void;
+  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
+  selected: boolean;
+}) {
+  return (
+    <div
+      className={`bubble bubble-${node.kind} ${selected ? "selected" : ""} ${
+        dragging ? "dragging" : ""
+      } ${emphasized ? "layer-match" : ""} ${dimmed ? "dimmed" : ""}`}
+      onContextMenu={(event) => onContextMenu(event, node)}
+      onPointerDown={(event) => onPointerDown(event, node)}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      style={{
+        animationDelay: node.kind === "cloud" ? undefined : `${-(node.id.length % 6) * 0.55}s`,
+        left: node.x,
+        top: node.y,
+        width: node.width,
+        minHeight: node.height,
+      }}
+    >
+      <NodeGlyph kind={node.kind} />
+      <div className="bubble-copy">
+        <strong>{node.title}</strong>
+        <span>
+          {formatAmount(node.amount)}
+          {node.amount && node.subtitle ? " · " : ""}
+          {node.subtitle}
+        </span>
+      </div>
+      {node.status && (
+        <em className={`status status-${node.statusTone ?? "muted"}`}>
+          {node.status}
+        </em>
+      )}
+    </div>
+  );
+}
+
+function NodeGlyph({ kind }: { kind: NodeKind }) {
+  const Icon =
+    kind === "invoice"
+      ? ReceiptText
+      : kind === "project"
+        ? BriefcaseBusiness
+      : kind === "quote" || kind === "contract" || kind === "approval"
+        ? FileCheck2
+      : kind === "order"
+        ? FileCheck2
+        : kind === "purchase"
+          ? FileSpreadsheet
+          : kind === "delivery" || kind === "activity"
+            ? PackageCheck
+            : kind === "photo"
+              ? FileText
+              : kind === "missing"
+                ? GitBranch
+                : kind === "split"
+                  ? Split
+                  : null;
+
+  if (!Icon) return null;
+  return (
+    <span className="file-glyph" aria-hidden="true">
+      <Icon size={18} />
+    </span>
+  );
+}
+
+function ContextMenu({
+  x,
+  y,
+  onRun,
+}: {
+  x: number;
+  y: number;
+  onRun: (scope: IndexScope) => void;
+}) {
+  const items: Array<{ label: string; meta: string; scope: IndexScope }> = [
+    { label: "索引同项目发票", meta: "项目", scope: "project" },
+    { label: "索引本月发票", meta: "时间", scope: "month" },
+    { label: "索引同供应商发票", meta: "供应商", scope: "supplier" },
+    { label: "索引缺付款凭证发票", meta: "缺口", scope: "missing" },
+  ];
+
+  return (
+    <div className="context-menu" style={{ left: x, top: y }} onClick={(event) => event.stopPropagation()}>
+      {items.map((item) => (
+        <button key={item.scope} onClick={() => onRun(item.scope)} type="button">
+          <span>{item.label}</span>
+          <small>{item.meta}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ClueChips({ items }: { items: string[] }) {
+  return (
+    <div className="clue-chips">
+      {items.map((item) => (
+        <span key={item}>{item}</span>
+      ))}
+    </div>
+  );
+}
+
+function MiniList({
+  icon,
+  items,
+  tone,
+}: {
+  icon: string;
+  items: string[];
+  tone: "ok" | "warn";
+}) {
+  return (
+    <div className={`mini-list mini-list-${tone}`}>
+      {items.map((item) => (
+        <span key={item}>
+          <i>{icon}</i>
+          {item}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="metric">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function kindLabel(kind: NodeKind) {
+  const labels: Record<NodeKind, string> = {
+    project: "项目",
+    invoice: "发票",
+    supplier: "供应商",
+    payment: "付款",
+    delivery: "供货",
+    cloud: "索引云",
+    order: "订单",
+    purchase: "采购",
+    quote: "报价单",
+    contract: "合同",
+    approval: "资金审批",
+    photo: "项目照片",
+    activity: "送货/活动",
+    missing: "缺口",
+    split: "拆分",
+  };
+  return labels[kind];
+}
