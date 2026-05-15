@@ -1,0 +1,13 @@
+{
+  "name": "cyber-office-api-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "check": "node --check src/index.mjs && node --check src/mock-engine.mjs && node --check src/model-adapters.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

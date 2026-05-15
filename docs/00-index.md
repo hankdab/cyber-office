@@ -55,3 +55,16 @@
 - AI 给建议，人做确认。
 - 原始文件必须可追溯。
 - 本地优先，云端可选。
+
+## 文档入口
+
+- [01 需求分析](01-product-requirements.md)
+- [02 业务对象与流程模型](02-business-model.md)
+- [03 技术选型](03-technical-selection.md)
+- [04 AI 接入设计](04-ai-integration.md)
+- [05 UI 与动效设计](05-ui-motion-design.md)
+- [06 项目路线图](06-project-roadmap.md)
+- [07 UI 设计迭代](07-ui-design-pass.md)
+- [08 后端 API 原型](08-backend-api.md)
+- [09 部署说明](09-deployment.md)
+- [10 数据库设计](10-database-design.md)

@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "server": "npm --prefix server start",
+    "server:check": "npm --prefix server run check",
+    "check": "npm run build && npm run server:check"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

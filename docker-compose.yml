@@ -1,0 +1,25 @@
+services:
+  cyber-office-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_APP_MODE: ${VITE_APP_MODE:-demo}
+        VITE_PUBLIC_API_BASE_URL: ${VITE_PUBLIC_API_BASE_URL:-}
+        VITE_AI_PROVIDER: ${VITE_AI_PROVIDER:-}
+        VITE_AI_BASE_URL: ${VITE_AI_BASE_URL:-}
+        VITE_LOCAL_API_BASE_URL: ${VITE_LOCAL_API_BASE_URL:-}
+    image: cyber-office-web:local
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+  # Future backend placeholder:
+  # cyber-office-server:
+  #   build:
+  #     context: ./server
+  #   env_file:
+  #     - .env
+  #   expose:
+  #     - "5174"
+  #   restart: unless-stopped

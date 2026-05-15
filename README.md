@@ -57,3 +57,7 @@
 - [AI 接入设计](docs/04-ai-integration.md)
 - [UI 与动效设计](docs/05-ui-motion-design.md)
 - [项目路线图](docs/06-project-roadmap.md)
+- [UI 设计迭代](docs/07-ui-design-pass.md)
+- [后端 API 原型](docs/08-backend-api.md)
+- [部署说明](docs/09-deployment.md)
+- [数据库设计](docs/10-database-design.md)

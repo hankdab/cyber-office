@@ -141,6 +141,18 @@ type WorkflowStep = {
   fileHint: string;
 };
 
+type ProjectSummary = {
+  id: string;
+  title: string;
+  subtitle: string;
+  amount?: number;
+  relatedCount: number;
+  invoiceAmount: number;
+  costAmount: number;
+  gapCount: number;
+  nextAction: string;
+};
+
 const money = new Intl.NumberFormat("zh-CN");
 
 const INITIAL_NODES: GraphNode[] = [
@@ -1452,6 +1464,57 @@ function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
   return nodes.find((node) => nodeMatchesLayer(node, layer))?.id ?? "invoice-main";
 }
 
+function projectToken(project: GraphNode) {
+  return project.title.replace(/\s/g, "");
+}
+
+function nodeMentionsProject(node: GraphNode, project: GraphNode) {
+  const token = projectToken(project);
+  const haystack = `${node.title}${node.subtitle ?? ""}`.replace(/\s/g, "");
+  return Boolean(token) && haystack.includes(token);
+}
+
+function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummary[] {
+  return nodes
+    .filter((node) => node.kind === "project")
+    .sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0))
+    .map((project) => {
+      const relatedIds = new Set<string>();
+      edges.forEach((edge) => {
+        if (edge.from === project.id) relatedIds.add(edge.to);
+        if (edge.to === project.id) relatedIds.add(edge.from);
+      });
+
+      nodes.forEach((node) => {
+        if (node.id !== project.id && nodeMentionsProject(node, project)) {
+          relatedIds.add(node.id);
+        }
+      });
+
+      const relatedNodes = nodes.filter((node) => relatedIds.has(node.id));
+      const invoiceAmount = relatedNodes
+        .filter((node) => ["invoice", "order", "contract", "quote", "payment"].includes(node.kind))
+        .reduce((sum, node) => sum + (node.amount ?? 0), 0);
+      const costAmount = relatedNodes
+        .filter((node) => ["purchase", "approval", "delivery", "activity", "photo", "split"].includes(node.kind))
+        .reduce((sum, node) => sum + (node.amount ?? 0), 0);
+      const gapCount = relatedNodes.filter((node) => node.kind === "missing" || node.statusTone === "warn").length;
+      const nextAction = gapCount > 0 ? "补齐缺口" : relatedNodes.length > 0 ? "生成汇总" : "等待文件";
+
+      return {
+        id: project.id,
+        title: project.title,
+        subtitle: project.subtitle ?? "项目沙盘",
+        amount: project.amount,
+        relatedCount: relatedNodes.length,
+        invoiceAmount,
+        costAmount,
+        gapCount,
+        nextAction,
+      };
+    });
+}
+
 export function App() {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1492,6 +1555,9 @@ export function App() {
       .map<Edge>((node) => ({ from: activeIndexAnchorId, to: node.id, active: true }));
     return [...BASE_EDGES, ...dynamicEdges, ...cloudEdges];
   }, [activeIndexAnchorId, dynamicEdges, nodes]);
+  const projectSummaries = useMemo(() => buildProjectSummaries(nodes, edges), [edges, nodes]);
+  const activeProjectSummary =
+    projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
     setNodes((current) =>
@@ -1696,6 +1762,23 @@ export function App() {
     setLog(layerLogs[layer]);
   };
 
+  const focusProject = (projectId: string) => {
+    const project = nodeMap.get(projectId);
+    setContextMenu(null);
+    setTopTool(null);
+    setActiveLayer("项目");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setSelectedNodeId(projectId);
+    setLog([
+      "视图：项目",
+      project?.title ?? "项目节点",
+      "项目节点已突出",
+      "右侧汇总已更新",
+    ]);
+  };
+
   const clearCloud = () => {
     setNodes((current) => current.filter((node) => node.kind !== "cloud"));
     setActiveScope(null);
@@ -1811,6 +1894,8 @@ export function App() {
               ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
               : activeDataset
               ? `${activeDataset.title} · 金额越大显示越大`
+              : activeLayer === "项目" && activeProjectSummary
+              ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
               : manualLayerView
               ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
               : intakeResult
@@ -1911,6 +1996,7 @@ export function App() {
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              projectFocused={activeLayer === "项目" && node.kind === "project"}
               selected={selectedNodeId === node.id}
             />
           ))}
@@ -1928,14 +2014,28 @@ export function App() {
           <section className="panel">
             <div className="panel-title">
               <BrainCircuit size={17} />
-              <h2>{intakeResult?.title ?? activeDataset?.title ?? "上下文索引"}</h2>
+              <h2>
+                {activeLayer === "项目"
+                  ? "项目总览"
+                  : intakeResult?.title ?? activeDataset?.title ?? "上下文索引"}
+              </h2>
             </div>
             <p>
-              {intakeResult?.summary ??
-                activeDataset?.subtitle ??
-                "右键发票文件，选择同项目、本月、同供应商或缺付款凭证索引。"}
+              {activeLayer === "项目" && activeProjectSummary
+                ? `${activeProjectSummary.title} 已聚焦，右侧可查看金额、线索和待补齐项。`
+                : intakeResult?.summary ??
+                  activeDataset?.subtitle ??
+                  "右键发票文件，选择同项目、本月、同供应商或缺付款凭证索引。"}
             </p>
           </section>
+
+          {(activeLayer === "项目" || selectedNode.kind === "project") && (
+            <ProjectSummaryPanel
+              activeId={activeProjectSummary?.id ?? selectedNodeId}
+              onSelect={focusProject}
+              summaries={projectSummaries}
+            />
+          )}
 
           <section className="panel">
             <div className="panel-title">
@@ -2271,6 +2371,65 @@ function WorkflowPanel({
   );
 }
 
+function ProjectSummaryPanel({
+  activeId,
+  onSelect,
+  summaries,
+}: {
+  activeId: string;
+  onSelect: (projectId: string) => void;
+  summaries: ProjectSummary[];
+}) {
+  const activeSummary = summaries.find((summary) => summary.id === activeId) ?? summaries[0];
+  const totalAmount = summaries.reduce((sum, summary) => sum + (summary.amount ?? 0), 0);
+  const totalGaps = summaries.reduce((sum, summary) => sum + summary.gapCount, 0);
+
+  return (
+    <section className="panel project-panel">
+      <div className="panel-title">
+        <BriefcaseBusiness size={17} />
+        <h2>项目汇总</h2>
+      </div>
+      <div className="project-rollup">
+        <span>
+          <small>项目金额</small>
+          <strong>{formatAmount(totalAmount) || "无金额"}</strong>
+        </span>
+        <span>
+          <small>待补齐</small>
+          <strong>{totalGaps}项</strong>
+        </span>
+      </div>
+
+      <div className="project-switcher" aria-label="项目入口">
+        {summaries.map((summary) => (
+          <button
+            className={summary.id === activeSummary?.id ? "active" : ""}
+            key={summary.id}
+            onClick={() => onSelect(summary.id)}
+            type="button"
+          >
+            <span>
+              <strong>{summary.title}</strong>
+              <small>{summary.subtitle}</small>
+            </span>
+            <i>{formatAmount(summary.amount) || "无金额"}</i>
+          </button>
+        ))}
+      </div>
+
+      {activeSummary && (
+        <div className="project-detail">
+          <Metric label="关联线索" value={`${activeSummary.relatedCount}条`} />
+          <Metric label="收入线索" value={formatAmount(activeSummary.invoiceAmount) || "无金额"} />
+          <Metric label="成本线索" value={formatAmount(activeSummary.costAmount) || "无金额"} />
+          <Metric label="下一步" value={activeSummary.nextAction} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 function GraphBubble({
   dimmed,
   dragging,
@@ -2280,6 +2439,7 @@ function GraphBubble({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  projectFocused,
   selected,
 }: {
   dimmed: boolean;
@@ -2290,13 +2450,16 @@ function GraphBubble({
   onPointerDown: (event: PointerEvent<HTMLDivElement>, node: GraphNode) => void;
   onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
+  projectFocused: boolean;
   selected: boolean;
 }) {
   return (
     <div
       className={`bubble bubble-${node.kind} ${selected ? "selected" : ""} ${
         dragging ? "dragging" : ""
-      } ${emphasized ? "layer-match" : ""} ${dimmed ? "dimmed" : ""}`}
+      } ${projectFocused ? "project-focus" : ""} ${emphasized ? "layer-match" : ""} ${
+        dimmed ? "dimmed" : ""
+      }`}
       onContextMenu={(event) => onContextMenu(event, node)}
       onPointerDown={(event) => onPointerDown(event, node)}
       onPointerMove={onPointerMove}
