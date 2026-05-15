@@ -262,6 +262,12 @@ body::before {
   white-space: nowrap;
 }
 
+.tool-status.listening {
+  border-color: rgba(183, 131, 56, 0.28);
+  background: rgba(183, 131, 56, 0.1);
+  color: #866129;
+}
+
 .top-tool-panel p {
   margin: 9px 0 0;
   color: var(--muted);
@@ -269,7 +275,7 @@ body::before {
   line-height: 1.55;
 }
 
-.deepseek-segment {
+.model-segment {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
@@ -280,7 +286,7 @@ body::before {
   background: rgba(55, 50, 43, 0.035);
 }
 
-.deepseek-segment button {
+.model-segment button {
   height: 30px;
   border: 0;
   border-radius: 8px;
@@ -291,13 +297,13 @@ body::before {
   cursor: pointer;
 }
 
-.deepseek-segment button.active {
+.model-segment button.active {
   background: rgba(255, 254, 249, 0.9);
   color: #315f81;
   box-shadow: 0 5px 14px rgba(55, 50, 43, 0.06);
 }
 
-.deepseek-grid {
+.model-config-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
@@ -339,14 +345,14 @@ body::before {
   outline: none;
 }
 
-.deepseek-capabilities {
+.model-capabilities {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 11px;
 }
 
-.deepseek-capabilities span {
+.model-capabilities span {
   min-height: 23px;
   padding: 5px 8px;
   border: 1px solid rgba(79, 126, 168, 0.18);
@@ -354,6 +360,145 @@ body::before {
   background: rgba(79, 126, 168, 0.065);
   color: #315f81;
   font-size: 11px;
+}
+
+.agent-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.agent-mode button {
+  height: 31px;
+  border: 1px solid rgba(55, 50, 43, 0.11);
+  border-radius: 8px;
+  background: rgba(255, 254, 249, 0.72);
+  color: #706a61;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.agent-mode button.active {
+  border-color: rgba(79, 126, 168, 0.24);
+  background: rgba(79, 126, 168, 0.09);
+  color: #315f81;
+}
+
+.agent-input {
+  display: grid;
+  grid-template-columns: 1fr 38px;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.agent-input textarea {
+  width: 100%;
+  min-width: 0;
+  height: 76px;
+  resize: none;
+  border: 1px solid rgba(55, 50, 43, 0.12);
+  border-radius: 9px;
+  padding: 9px;
+  background: rgba(255, 254, 249, 0.78);
+  color: #3d3932;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.agent-input textarea:focus {
+  border-color: rgba(79, 126, 168, 0.34);
+  outline: none;
+}
+
+.agent-send {
+  height: 76px;
+  border: 1px solid rgba(79, 126, 168, 0.24);
+  border-radius: 9px;
+  background: rgba(79, 126, 168, 0.1);
+  color: #315f81;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.agent-send.recording {
+  border-color: rgba(183, 131, 56, 0.32);
+  background: rgba(183, 131, 56, 0.12);
+  color: #866129;
+}
+
+.agent-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.agent-quick-actions button {
+  min-height: 25px;
+  max-width: 100%;
+  border: 1px solid rgba(79, 126, 168, 0.16);
+  border-radius: 999px;
+  padding: 5px 8px;
+  background: rgba(79, 126, 168, 0.055);
+  color: #315f81;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-dialogue {
+  display: grid;
+  gap: 7px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.agent-message {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 8px;
+  align-items: start;
+}
+
+.agent-message span {
+  min-height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(55, 50, 43, 0.06);
+  color: #706a61;
+  font-size: 10px;
+  font-weight: 720;
+}
+
+.agent-message.agent span {
+  background: rgba(90, 155, 123, 0.12);
+  color: #4d7d65;
+}
+
+.agent-message.user span {
+  background: rgba(79, 126, 168, 0.1);
+  color: #315f81;
+}
+
+.agent-message p {
+  min-width: 0;
+  margin: 0;
+  color: #3d3932;
+  font-size: 11px;
+  line-height: 1.48;
 }
 
 .tool-actions {

@@ -1,4 +1,5 @@
 import {
+  Bot,
   BrainCircuit,
   BriefcaseBusiness,
   CircleDollarSign,
@@ -7,11 +8,15 @@ import {
   FileText,
   GitBranch,
   Layers3,
+  MessageSquareText,
+  Mic,
+  MicOff,
   Network,
   PackageCheck,
   Radar,
   ReceiptText,
   Search,
+  SendHorizontal,
   Split,
   Sparkles,
   Upload,
@@ -150,16 +155,24 @@ type PurchaseLine = {
 };
 
 type LayerLabel = "沙盘" | "项目" | "收入" | "成本" | "发票" | "缺口" | "索引云";
-type TopTool = "deepseek" | "graph" | null;
-type DeepSeekMode = "local" | "cloud";
-type DeepSeekFilePolicy = "local-first" | "metadata-only" | "manual-review";
+type TopTool = "model" | "agent" | "graph" | null;
+type AIModelMode = "local" | "cloud";
+type AIModelFilePolicy = "local-first" | "metadata-only" | "manual-review";
+type AgentInputMode = "text" | "voice";
+type AgentMessageRole = "user" | "agent";
 
-type DeepSeekConfig = {
-  mode: DeepSeekMode;
+type AIModelConfig = {
+  mode: AIModelMode;
   endpoint: string;
   model: string;
   apiKey: string;
-  filePolicy: DeepSeekFilePolicy;
+  filePolicy: AIModelFilePolicy;
+};
+
+type AgentMessage = {
+  id: string;
+  role: AgentMessageRole;
+  text: string;
 };
 
 type WorkflowStatus = "done" | "active" | "missing" | "next";
@@ -184,15 +197,61 @@ type ProjectSummary = {
   nextAction: string;
 };
 
+type SpeechRecognitionAlternativeLike = {
+  transcript: string;
+};
+
+type SpeechRecognitionResultLike = {
+  [index: number]: SpeechRecognitionAlternativeLike;
+  isFinal?: boolean;
+};
+
+type SpeechRecognitionResultListLike = {
+  [index: number]: SpeechRecognitionResultLike;
+  length: number;
+};
+
+type SpeechRecognitionEventLike = {
+  results: SpeechRecognitionResultListLike;
+};
+
+type SpeechRecognitionLike = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+
+type SpeechRecognitionConstructorLike = new () => SpeechRecognitionLike;
+
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructorLike;
+    webkitSpeechRecognition?: SpeechRecognitionConstructorLike;
+  }
+}
+
 const money = new Intl.NumberFormat("zh-CN");
 
-const DEEPSEEK_DEFAULT_CONFIG: DeepSeekConfig = {
+const AI_MODEL_DEFAULT_CONFIG: AIModelConfig = {
   mode: "local",
   endpoint: "http://127.0.0.1:11434",
   model: "deepseek-r1:7b",
   apiKey: "",
   filePolicy: "local-first",
 };
+
+const AGENT_DEFAULT_MESSAGES: AgentMessage[] = [
+  {
+    id: "agent-ready",
+    role: "agent",
+    text: "我可以按文字或语音指令调度搜索、索引云、工作流和项目汇总。",
+  },
+];
 
 const INITIAL_NODES: GraphNode[] = [
   {
@@ -1621,13 +1680,17 @@ function findSearchMatches(nodes: GraphNode[], query: string) {
   return nodes.filter((node) => nodeSearchText(node).includes(normalizedQuery));
 }
 
-function deepSeekPolicyLabel(policy: DeepSeekFilePolicy) {
-  const labels: Record<DeepSeekFilePolicy, string> = {
+function aiModelPolicyLabel(policy: AIModelFilePolicy) {
+  const labels: Record<AIModelFilePolicy, string> = {
     "local-first": "本地优先",
     "metadata-only": "仅上传元数据",
     "manual-review": "人工确认",
   };
   return labels[policy];
+}
+
+function agentMessageId(prefix: string) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function projectToken(project: GraphNode) {
@@ -1684,6 +1747,7 @@ function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummar
 export function App() {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const workflowInputRef = useRef<HTMLInputElement | null>(null);
   const intakeCounterRef = useRef(0);
   const [nodes, setNodes] = useState<GraphNode[]>(initialNodesForViewport);
@@ -1704,7 +1768,11 @@ export function App() {
   const [manualLayerView, setManualLayerView] = useState(false);
   const [topTool, setTopTool] = useState<TopTool>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [deepSeekConfig, setDeepSeekConfig] = useState<DeepSeekConfig>(DEEPSEEK_DEFAULT_CONFIG);
+  const [aiModelConfig, setAIModelConfig] = useState<AIModelConfig>(AI_MODEL_DEFAULT_CONFIG);
+  const [agentCommand, setAgentCommand] = useState("帮我找到A项目发票，并倒推出对应订单");
+  const [agentInputMode, setAgentInputMode] = useState<AgentInputMode>("text");
+  const [agentListening, setAgentListening] = useState(false);
+  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>(AGENT_DEFAULT_MESSAGES);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [log, setLog] = useState([
     "线索：A项目",
@@ -1735,21 +1803,23 @@ export function App() {
   const activeProjectSummary =
     projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
   const commandHint =
-    topTool === "deepseek"
-      ? "DeepSeek接入 · 云端/本地整理引擎"
-      : topTool === "graph"
-        ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
-        : activeDataset
-          ? `${activeDataset.title} · 金额越大显示越大`
-          : activeLayer === "项目" && activeProjectSummary
-            ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
-            : manualLayerView
-              ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
-              : intakeResult
-                ? `${intakeResult.title} · ${intakeResult.gaps.length}个缺口待补齐`
-                : activeLayer === "沙盘"
-                  ? "A项目发票 · 上下文索引待命"
-                  : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`;
+    topTool === "model"
+      ? "AI模型配置 · DeepSeek / Ollama / API"
+      : topTool === "agent"
+        ? "Agent助手 · 输入文字或语音指令"
+        : topTool === "graph"
+          ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
+          : activeDataset
+            ? `${activeDataset.title} · 金额越大显示越大`
+            : activeLayer === "项目" && activeProjectSummary
+              ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
+              : manualLayerView
+                ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
+                : intakeResult
+                  ? `${intakeResult.title} · ${intakeResult.gaps.length}个缺口待补齐`
+                  : activeLayer === "沙盘"
+                    ? "A项目发票 · 上下文索引待命"
+                    : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`;
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
     setNodes((current) => {
@@ -1893,8 +1963,8 @@ export function App() {
     setLog(["搜索：已清空", "视图：自由沙盘", "节点可拖拽", "右键发票索引"]);
   };
 
-  const updateDeepSeekConfig = (patch: Partial<DeepSeekConfig>) => {
-    setDeepSeekConfig((current) => {
+  const updateAIModelConfig = (patch: Partial<AIModelConfig>) => {
+    setAIModelConfig((current) => {
       const next = { ...current, ...patch };
       if (patch.mode && patch.mode !== current.mode) {
         return patch.mode === "cloud"
@@ -1905,17 +1975,17 @@ export function App() {
     });
   };
 
-  const probeDeepSeek = () => {
-    const keyReady = deepSeekConfig.apiKey.trim().length > 0;
+  const probeAIModel = () => {
+    const keyReady = aiModelConfig.apiKey.trim().length > 0;
     setLog([
-      "DeepSeek：连接检查",
-      deepSeekConfig.mode === "cloud" ? (keyReady ? "云端Key已填写" : "云端Key待填") : "本地Ollama通道",
-      deepSeekConfig.model || "模型待填写",
-      `文件策略：${deepSeekPolicyLabel(deepSeekConfig.filePolicy)}`,
+      "AI模型：连接检查",
+      aiModelConfig.mode === "cloud" ? (keyReady ? "云端Key已填写" : "云端Key待填") : "本地Ollama通道",
+      aiModelConfig.model || "模型待填写",
+      `文件策略：${aiModelPolicyLabel(aiModelConfig.filePolicy)}`,
     ]);
   };
 
-  const draftDeepSeekStrategy = () => {
+  const draftAIModelStrategy = () => {
     const generated = buildWorkflowFromContext(intakeResult, selectedNode);
     const missingCount = generated.filter((step) => step.status === "missing").length;
     setWorkflowSteps(generated);
@@ -1924,10 +1994,10 @@ export function App() {
     setManualLayerView(true);
     setActiveLayer(missingCount ? "缺口" : layerForNodeKind(selectedNode.kind));
     setLog([
-      "DeepSeek：整理策略",
+      "AI模型：整理策略",
       `${generated.length}个工作项`,
       `${missingCount}项待补齐`,
-      deepSeekPolicyLabel(deepSeekConfig.filePolicy),
+      aiModelPolicyLabel(aiModelConfig.filePolicy),
     ]);
   };
 
@@ -2044,6 +2114,10 @@ export function App() {
     applyIndex(scope);
   };
 
+  const pushAgentMessages = (messages: AgentMessage[]) => {
+    setAgentMessages((current) => [...current, ...messages].slice(-8));
+  };
+
   const handleLayerSelect = (layer: LayerLabel) => {
     setContextMenu(null);
     setActiveLayer(layer);
@@ -2100,6 +2174,159 @@ export function App() {
     ]);
   };
 
+  const runAgentCommand = (rawCommand = agentCommand, mode: AgentInputMode = agentInputMode) => {
+    const command = rawCommand.trim();
+    if (!command) return;
+
+    const normalized = normalizeSearchText(command);
+    const matches = findSearchMatches(nodes, command);
+    const invoice =
+      matches.find((node) => node.kind === "invoice") ??
+      (selectedNode.kind === "invoice" ? selectedNode : nodeMap.get("invoice-main"));
+    const primaryMatch = matches[0];
+    let reply = "我先把这句话当成线索搜索，已在沙盘里标出最接近的节点。";
+
+    setAgentCommand(command);
+    setAgentInputMode(mode);
+    setTopTool("agent");
+    setContextMenu(null);
+    setActiveScope(null);
+
+    if (normalized.includes("发票") && (normalized.includes("倒推") || normalized.includes("订单"))) {
+      const focus = invoice ?? primaryMatch;
+      if (focus) {
+        const generated = buildWorkflowFromContext(intakeResult, focus);
+        const missingCount = generated.filter((step) => step.status === "missing").length;
+        setWorkflowSteps(generated);
+        setWorkflowEditing(false);
+        setWorkflowExportText("");
+        setSelectedNodeId(focus.id);
+        setActiveLayer("发票");
+        setManualLayerView(true);
+        reply = `已锁定 ${focus.title}，并生成 ${generated.length} 个倒推工作项，${missingCount} 项需要补齐。`;
+      }
+    } else if (
+      normalized.includes("工作流") ||
+      normalized.includes("流程") ||
+      normalized.includes("前置") ||
+      normalized.includes("缺口") ||
+      normalized.includes("补齐")
+    ) {
+      const generated = buildWorkflowFromContext(intakeResult, selectedNode);
+      const missingCount = generated.filter((step) => step.status === "missing").length;
+      setWorkflowSteps(generated);
+      setWorkflowEditing(false);
+      setWorkflowExportText("");
+      setActiveLayer(missingCount ? "缺口" : "沙盘");
+      setManualLayerView(true);
+      reply = `已按当前节点生成工作流，发现 ${missingCount} 项前置或缺失文件。`;
+    } else if (
+      normalized.includes("索引") ||
+      normalized.includes("同项目") ||
+      normalized.includes("本月") ||
+      normalized.includes("供应商") ||
+      normalized.includes("付款")
+    ) {
+      const scope: IndexScope = normalized.includes("本月")
+        ? "month"
+        : normalized.includes("供应商")
+          ? "supplier"
+          : normalized.includes("付款")
+            ? "missing"
+            : "project";
+      applyIndex(scope, invoice?.id ?? "invoice-main");
+      setActiveLayer("索引云");
+      reply = `已执行${DATASETS[scope].trigger}，索引云按金额权重展开。`;
+    } else if (normalized.includes("采购") || normalized.includes("拆分") || normalized.includes("分摊")) {
+      if (!nodes.some((node) => ["purchase", "split"].includes(node.kind))) {
+        addSampleSpreadsheet();
+      }
+      setActiveLayer("成本");
+      setManualLayerView(true);
+      reply = "已进入采购/成本视图，并准备按项目辅助拆分供应商供货或采购明细。";
+    } else if (
+      normalized.includes("利润") ||
+      normalized.includes("收入") ||
+      normalized.includes("成本") ||
+      normalized.includes("项目汇总")
+    ) {
+      const project = matches.find((node) => node.kind === "project") ?? nodeMap.get("project-a");
+      if (project) {
+        focusProject(project.id);
+        setTopTool("agent");
+        reply = `已聚焦 ${project.title}，右侧可以查看收入线索、成本线索和下一步。`;
+      }
+    } else if (primaryMatch) {
+      setSelectedNodeId(primaryMatch.id);
+      setActiveLayer(layerForNodeKind(primaryMatch.kind));
+      setManualLayerView(true);
+      reply = `已找到 ${primaryMatch.title}，类型是${kindLabel(primaryMatch.kind)}。`;
+    } else {
+      setManualLayerView(false);
+      reply = "暂时没有命中节点，可以先投放文件，或把指令说得更像文件名、项目名、金额、供应商。";
+    }
+
+    setLog([
+      mode === "voice" ? "Agent：语音指令" : "Agent：文字指令",
+      command,
+      reply,
+      "可继续追问",
+    ]);
+    pushAgentMessages([
+      { id: agentMessageId("user"), role: "user", text: command },
+      { id: agentMessageId("agent"), role: "agent", text: reply },
+    ]);
+  };
+
+  const startAgentVoice = () => {
+    const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    setAgentInputMode("voice");
+    setTopTool("agent");
+
+    if (!SpeechRecognition) {
+      const fallbackCommand = "帮我找到A项目发票，并倒推出对应订单";
+      setAgentCommand(fallbackCommand);
+      runAgentCommand(fallbackCommand, "voice");
+      setLog(["Agent：语音指令", "当前浏览器不支持听写", "已填入示例指令", "可手动修改"]);
+      return;
+    }
+
+    speechRecognitionRef.current?.stop();
+    const recognition = new SpeechRecognition();
+    recognition.lang = "zh-CN";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const result = event.results[event.results.length - 1];
+      const transcript = result?.[0]?.transcript?.trim();
+      if (transcript) {
+        setAgentCommand(transcript);
+        runAgentCommand(transcript, "voice");
+      }
+    };
+    recognition.onerror = () => {
+      setAgentListening(false);
+      setLog(["Agent：语音指令", "听写失败", "可切换文字输入", "浏览器权限可能未开启"]);
+    };
+    recognition.onend = () => setAgentListening(false);
+    speechRecognitionRef.current = recognition;
+
+    try {
+      recognition.start();
+      setAgentListening(true);
+      setLog(["Agent：语音指令", "正在听写", "说出项目/文件/动作", "自动转文字执行"]);
+    } catch {
+      setAgentListening(false);
+      setLog(["Agent：语音指令", "听写未启动", "请检查麦克风权限", "可改用文字输入"]);
+    }
+  };
+
+  const stopAgentVoice = () => {
+    speechRecognitionRef.current?.stop();
+    setAgentListening(false);
+    setLog(["Agent：语音指令", "已停止听写", "文字指令仍可使用", "继续调度沙盘"]);
+  };
+
   const clearCloud = () => {
     setNodes((current) => current.filter((node) => node.kind !== "cloud"));
     setActiveScope(null);
@@ -2112,8 +2339,12 @@ export function App() {
   const openTopTool = (tool: Exclude<TopTool, null>) => {
     setContextMenu(null);
     setTopTool((current) => (current === tool ? null : tool));
-    if (tool === "deepseek") {
-      setLog(["模型：DeepSeek", "云端API / 本地模型", "用于线索抽取", "文件不自动上传"]);
+    if (tool === "model") {
+      setLog(["AI模型配置", "DeepSeek / Ollama", "云端API / 本地模型", "文件策略可控"]);
+      return;
+    }
+    if (tool === "agent") {
+      setLog(["Agent助手", "文字指令", "语音指令", "可调度搜索/索引/流程"]);
       return;
     }
     setLog(["图谱：Local graph", `${nodes.length}个节点`, `${edges.length}条关系`, "本地优先"]);
@@ -2230,14 +2461,24 @@ export function App() {
         </form>
         <div className="model-row">
           <button
-            className={`model-chip ${topTool === "deepseek" ? "active" : ""}`}
+            className={`model-chip ${topTool === "model" ? "active" : ""}`}
             onClick={(event) => {
               event.stopPropagation();
-              openTopTool("deepseek");
+              openTopTool("model");
             }}
             type="button"
           >
-            {deepSeekConfig.mode === "cloud" ? "DeepSeek cloud" : "DeepSeek local"}
+            AI模型配置
+          </button>
+          <button
+            className={`model-chip ${topTool === "agent" ? "active" : ""}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openTopTool("agent");
+            }}
+            type="button"
+          >
+            Agent助手
           </button>
           <button
             className={`model-chip ${topTool === "graph" ? "active" : ""}`}
@@ -2254,12 +2495,21 @@ export function App() {
 
       {topTool && (
         <TopToolPanel
-          deepSeekConfig={deepSeekConfig}
+          agentCommand={agentCommand}
+          agentInputMode={agentInputMode}
+          agentListening={agentListening}
+          agentMessages={agentMessages}
+          aiModelConfig={aiModelConfig}
           edgeCount={edges.length}
           nodeCount={nodes.length}
-          onDeepSeekConfigChange={updateDeepSeekConfig}
-          onDeepSeekDraft={draftDeepSeekStrategy}
-          onDeepSeekProbe={probeDeepSeek}
+          onAgentCommandChange={setAgentCommand}
+          onAgentInputModeChange={setAgentInputMode}
+          onAgentRun={runAgentCommand}
+          onAgentStartVoice={startAgentVoice}
+          onAgentStopVoice={stopAgentVoice}
+          onAIModelConfigChange={updateAIModelConfig}
+          onAIModelDraft={draftAIModelStrategy}
+          onAIModelProbe={probeAIModel}
           tool={topTool}
         />
       )}
@@ -2546,84 +2796,110 @@ function IntakeDock({
 }
 
 function TopToolPanel({
-  deepSeekConfig,
+  agentCommand,
+  agentInputMode,
+  agentListening,
+  agentMessages,
+  aiModelConfig,
   edgeCount,
   nodeCount,
-  onDeepSeekConfigChange,
-  onDeepSeekDraft,
-  onDeepSeekProbe,
+  onAgentCommandChange,
+  onAgentInputModeChange,
+  onAgentRun,
+  onAgentStartVoice,
+  onAgentStopVoice,
+  onAIModelConfigChange,
+  onAIModelDraft,
+  onAIModelProbe,
   tool,
 }: {
-  deepSeekConfig: DeepSeekConfig;
+  agentCommand: string;
+  agentInputMode: AgentInputMode;
+  agentListening: boolean;
+  agentMessages: AgentMessage[];
+  aiModelConfig: AIModelConfig;
   edgeCount: number;
   nodeCount: number;
-  onDeepSeekConfigChange: (patch: Partial<DeepSeekConfig>) => void;
-  onDeepSeekDraft: () => void;
-  onDeepSeekProbe: () => void;
+  onAgentCommandChange: (value: string) => void;
+  onAgentInputModeChange: (mode: AgentInputMode) => void;
+  onAgentRun: (command?: string, mode?: AgentInputMode) => void;
+  onAgentStartVoice: () => void;
+  onAgentStopVoice: () => void;
+  onAIModelConfigChange: (patch: Partial<AIModelConfig>) => void;
+  onAIModelDraft: () => void;
+  onAIModelProbe: () => void;
   tool: Exclude<TopTool, null>;
 }) {
-  const isDeepSeek = tool === "deepseek";
-  const deepSeekStatus =
-    deepSeekConfig.mode === "cloud"
-      ? deepSeekConfig.apiKey.trim()
+  const isModel = tool === "model";
+  const isAgent = tool === "agent";
+  const modelStatus =
+    aiModelConfig.mode === "cloud"
+      ? aiModelConfig.apiKey.trim()
         ? "云端就绪"
         : "等待 Key"
       : "本地优先";
+  const title = isModel ? "AI 模型配置" : isAgent ? "Agent 助手" : "Local graph";
+  const Icon = isModel ? BrainCircuit : isAgent ? Bot : Network;
 
   return (
     <div
-      className={`top-tool-panel ${isDeepSeek ? "deepseek-panel" : ""}`}
+      className={`top-tool-panel ${isModel ? "model-panel" : ""} ${isAgent ? "agent-panel" : ""}`}
       onClick={(event) => event.stopPropagation()}
     >
       <div className="tool-panel-head">
         <div className="panel-title">
-          {isDeepSeek ? <BrainCircuit size={17} /> : <Network size={17} />}
-          <h2>{isDeepSeek ? "DeepSeek 接入" : "Local graph"}</h2>
+          <Icon size={17} />
+          <h2>{title}</h2>
         </div>
-        {isDeepSeek && <span className="tool-status">{deepSeekStatus}</span>}
+        {isModel && <span className="tool-status">{modelStatus}</span>}
+        {isAgent && (
+          <span className={`tool-status ${agentListening ? "listening" : ""}`}>
+            {agentListening ? "听写中" : "待命"}
+          </span>
+        )}
       </div>
-      {isDeepSeek ? (
+      {isModel ? (
         <>
-          <p>给文件线索抽取、缺口判断、项目拆分和发票倒推订单预留真实模型入口。</p>
-          <div className="deepseek-segment" aria-label="DeepSeek模式">
+          <p>统一配置 DeepSeek、Ollama 或云端 API，供线索抽取、缺口判断、项目拆分和 Agent 调度使用。</p>
+          <div className="model-segment" aria-label="AI模型模式">
             <button
-              className={deepSeekConfig.mode === "local" ? "active" : ""}
-              onClick={() => onDeepSeekConfigChange({ mode: "local" })}
+              className={aiModelConfig.mode === "local" ? "active" : ""}
+              onClick={() => onAIModelConfigChange({ mode: "local" })}
               type="button"
             >
               本地模型
             </button>
             <button
-              className={deepSeekConfig.mode === "cloud" ? "active" : ""}
-              onClick={() => onDeepSeekConfigChange({ mode: "cloud" })}
+              className={aiModelConfig.mode === "cloud" ? "active" : ""}
+              onClick={() => onAIModelConfigChange({ mode: "cloud" })}
               type="button"
             >
               云端 API
             </button>
           </div>
-          <div className="deepseek-grid">
+          <div className="model-config-grid">
             <label className="config-field">
-              <span>{deepSeekConfig.mode === "cloud" ? "API 地址" : "Ollama 地址"}</span>
+              <span>{aiModelConfig.mode === "cloud" ? "API 地址" : "Ollama 地址"}</span>
               <input
-                onChange={(event) => onDeepSeekConfigChange({ endpoint: event.currentTarget.value })}
-                value={deepSeekConfig.endpoint}
+                onChange={(event) => onAIModelConfigChange({ endpoint: event.currentTarget.value })}
+                value={aiModelConfig.endpoint}
               />
             </label>
             <label className="config-field">
               <span>模型</span>
               <input
-                onChange={(event) => onDeepSeekConfigChange({ model: event.currentTarget.value })}
-                value={deepSeekConfig.model}
+                onChange={(event) => onAIModelConfigChange({ model: event.currentTarget.value })}
+                value={aiModelConfig.model}
               />
             </label>
-            {deepSeekConfig.mode === "cloud" && (
+            {aiModelConfig.mode === "cloud" && (
               <label className="config-field config-field-wide">
                 <span>API Key</span>
                 <input
-                  onChange={(event) => onDeepSeekConfigChange({ apiKey: event.currentTarget.value })}
+                  onChange={(event) => onAIModelConfigChange({ apiKey: event.currentTarget.value })}
                   placeholder="sk-..."
                   type="password"
-                  value={deepSeekConfig.apiKey}
+                  value={aiModelConfig.apiKey}
                 />
               </label>
             )}
@@ -2631,9 +2907,9 @@ function TopToolPanel({
               <span>文件策略</span>
               <select
                 onChange={(event) =>
-                  onDeepSeekConfigChange({ filePolicy: event.currentTarget.value as DeepSeekFilePolicy })
+                  onAIModelConfigChange({ filePolicy: event.currentTarget.value as AIModelFilePolicy })
                 }
-                value={deepSeekConfig.filePolicy}
+                value={aiModelConfig.filePolicy}
               >
                 <option value="local-first">本地优先</option>
                 <option value="metadata-only">仅上传元数据</option>
@@ -2641,19 +2917,89 @@ function TopToolPanel({
               </select>
             </label>
           </div>
-          <div className="deepseek-capabilities">
+          <div className="model-capabilities">
             <span>线索抽取</span>
             <span>缺口判断</span>
             <span>项目拆分</span>
+            <span>Agent 调度</span>
             <span>发票倒推订单</span>
           </div>
           <div className="tool-actions">
-            <button onClick={onDeepSeekProbe} type="button">
+            <button onClick={onAIModelProbe} type="button">
               测试连接
             </button>
-            <button className="primary" onClick={onDeepSeekDraft} type="button">
+            <button className="primary" onClick={onAIModelDraft} type="button">
               生成整理策略
             </button>
+          </div>
+        </>
+      ) : isAgent ? (
+        <>
+          <p>用自然语言直接调度沙盘：找文件、索引同类、倒推订单、生成工作流、聚焦项目利润。</p>
+          <div className="agent-mode" aria-label="Agent输入模式">
+            <button
+              className={agentInputMode === "text" ? "active" : ""}
+              onClick={() => onAgentInputModeChange("text")}
+              type="button"
+            >
+              <MessageSquareText size={14} />
+              文字
+            </button>
+            <button
+              className={agentInputMode === "voice" ? "active" : ""}
+              onClick={() => onAgentInputModeChange("voice")}
+              type="button"
+            >
+              {agentListening ? <MicOff size={14} /> : <Mic size={14} />}
+              语音
+            </button>
+          </div>
+          <div className="agent-input">
+            <textarea
+              aria-label="Agent指令"
+              onChange={(event) => onAgentCommandChange(event.currentTarget.value)}
+              placeholder="例如：帮我找到A项目发票，并倒推出对应订单"
+              value={agentCommand}
+            />
+            {agentInputMode === "voice" ? (
+              <button
+                aria-label={agentListening ? "停止语音听写" : "开始语音听写"}
+                className={`agent-send ${agentListening ? "recording" : ""}`}
+                onClick={agentListening ? onAgentStopVoice : onAgentStartVoice}
+                type="button"
+              >
+                {agentListening ? <MicOff size={16} /> : <Mic size={16} />}
+              </button>
+            ) : (
+              <button
+                aria-label="发送Agent指令"
+                className="agent-send"
+                onClick={() => onAgentRun()}
+                type="button"
+              >
+                <SendHorizontal size={16} />
+              </button>
+            )}
+          </div>
+          <div className="agent-quick-actions">
+            {[
+              "帮我找到A项目发票，并倒推出对应订单",
+              "索引同项目发票，按金额显示",
+              "生成当前节点的前置补齐工作流",
+              "框选A项目看收入成本利润",
+            ].map((prompt) => (
+              <button key={prompt} onClick={() => onAgentRun(prompt, "text")} type="button">
+                {prompt}
+              </button>
+            ))}
+          </div>
+          <div className="agent-dialogue">
+            {agentMessages.map((message) => (
+              <div className={`agent-message ${message.role}`} key={message.id}>
+                <span>{message.role === "user" ? "你" : "Agent"}</span>
+                <p>{message.text}</p>
+              </div>
+            ))}
           </div>
         </>
       ) : (
