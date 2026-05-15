@@ -22,7 +22,7 @@ import {
   Upload,
   WandSparkles,
 } from "lucide-react";
-import { PointerEvent, useCallback, useMemo, useRef, useState } from "react";
+import { PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 type NodeKind =
@@ -160,6 +160,7 @@ type AIModelMode = "local" | "cloud";
 type AIModelFilePolicy = "local-first" | "metadata-only" | "manual-review";
 type AgentInputMode = "text" | "voice";
 type AgentMessageRole = "user" | "agent";
+type AgentConfidence = "高" | "中" | "低";
 
 type AIModelConfig = {
   mode: AIModelMode;
@@ -173,6 +174,14 @@ type AgentMessage = {
   id: string;
   role: AgentMessageRole;
   text: string;
+};
+
+type AgentPlan = {
+  intent: string;
+  target: string;
+  action: string;
+  next: string[];
+  confidence: AgentConfidence;
 };
 
 type WorkflowStatus = "done" | "active" | "missing" | "next";
@@ -193,6 +202,7 @@ type ProjectSummary = {
   relatedCount: number;
   invoiceAmount: number;
   costAmount: number;
+  profitAmount: number;
   gapCount: number;
   nextAction: string;
 };
@@ -252,6 +262,17 @@ const AGENT_DEFAULT_MESSAGES: AgentMessage[] = [
     text: "我可以按文字或语音指令调度搜索、索引云、工作流和项目汇总。",
   },
 ];
+
+const AGENT_DEFAULT_PLAN: AgentPlan = {
+  intent: "等待指令",
+  target: "当前沙盘",
+  action: "输入文字或切换语音",
+  next: ["找文件", "索引同类", "倒推订单", "汇总利润"],
+  confidence: "中",
+};
+
+const AI_MODEL_STORAGE_KEY = "cyber-office.ai-model.v1";
+const AGENT_MEMORY_STORAGE_KEY = "cyber-office.agent-memory.v1";
 
 const INITIAL_NODES: GraphNode[] = [
   {
@@ -1689,6 +1710,81 @@ function aiModelPolicyLabel(policy: AIModelFilePolicy) {
   return labels[policy];
 }
 
+function isAIModelMode(value: unknown): value is AIModelMode {
+  return value === "local" || value === "cloud";
+}
+
+function isAIModelFilePolicy(value: unknown): value is AIModelFilePolicy {
+  return value === "local-first" || value === "metadata-only" || value === "manual-review";
+}
+
+function isAgentInputMode(value: unknown): value is AgentInputMode {
+  return value === "text" || value === "voice";
+}
+
+function readStoredAIModelConfig() {
+  if (typeof window === "undefined") return AI_MODEL_DEFAULT_CONFIG;
+
+  try {
+    const raw = window.localStorage.getItem(AI_MODEL_STORAGE_KEY);
+    if (!raw) return AI_MODEL_DEFAULT_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AIModelConfig>;
+    return {
+      ...AI_MODEL_DEFAULT_CONFIG,
+      mode: isAIModelMode(parsed.mode) ? parsed.mode : AI_MODEL_DEFAULT_CONFIG.mode,
+      endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : AI_MODEL_DEFAULT_CONFIG.endpoint,
+      model: typeof parsed.model === "string" ? parsed.model : AI_MODEL_DEFAULT_CONFIG.model,
+      apiKey: "",
+      filePolicy: isAIModelFilePolicy(parsed.filePolicy)
+        ? parsed.filePolicy
+        : AI_MODEL_DEFAULT_CONFIG.filePolicy,
+    };
+  } catch {
+    return AI_MODEL_DEFAULT_CONFIG;
+  }
+}
+
+function readStoredAgentMemory() {
+  const fallback = {
+    command: "帮我找到A项目发票，并倒推出对应订单",
+    inputMode: "text" as AgentInputMode,
+    messages: AGENT_DEFAULT_MESSAGES,
+  };
+
+  if (typeof window === "undefined") return fallback;
+
+  try {
+    const raw = window.localStorage.getItem(AGENT_MEMORY_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as {
+      command?: unknown;
+      inputMode?: unknown;
+      messages?: unknown;
+    };
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages
+          .filter((message): message is AgentMessage => {
+            if (!message || typeof message !== "object") return false;
+            const candidate = message as Partial<AgentMessage>;
+            return (
+              typeof candidate.id === "string" &&
+              (candidate.role === "user" || candidate.role === "agent") &&
+              typeof candidate.text === "string"
+            );
+          })
+          .slice(-8)
+      : AGENT_DEFAULT_MESSAGES;
+
+    return {
+      command: typeof parsed.command === "string" ? parsed.command : fallback.command,
+      inputMode: isAgentInputMode(parsed.inputMode) ? parsed.inputMode : fallback.inputMode,
+      messages: messages.length ? messages : AGENT_DEFAULT_MESSAGES,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 function agentMessageId(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -1727,6 +1823,7 @@ function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummar
       const costAmount = relatedNodes
         .filter((node) => ["purchase", "approval", "delivery", "activity", "photo", "split"].includes(node.kind))
         .reduce((sum, node) => sum + (node.amount ?? 0), 0);
+      const profitAmount = invoiceAmount - costAmount;
       const gapCount = relatedNodes.filter((node) => node.kind === "missing" || node.statusTone === "warn").length;
       const nextAction = gapCount > 0 ? "补齐缺口" : relatedNodes.length > 0 ? "生成汇总" : "等待文件";
 
@@ -1738,6 +1835,7 @@ function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummar
         relatedCount: relatedNodes.length,
         invoiceAmount,
         costAmount,
+        profitAmount,
         gapCount,
         nextAction,
       };
@@ -1750,6 +1848,7 @@ export function App() {
   const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const workflowInputRef = useRef<HTMLInputElement | null>(null);
   const intakeCounterRef = useRef(0);
+  const storedAgentMemory = useMemo(() => readStoredAgentMemory(), []);
   const [nodes, setNodes] = useState<GraphNode[]>(initialNodesForViewport);
   const [dynamicEdges, setDynamicEdges] = useState<Edge[]>([]);
   const [importedIds, setImportedIds] = useState<string[]>([]);
@@ -1768,11 +1867,12 @@ export function App() {
   const [manualLayerView, setManualLayerView] = useState(false);
   const [topTool, setTopTool] = useState<TopTool>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [aiModelConfig, setAIModelConfig] = useState<AIModelConfig>(AI_MODEL_DEFAULT_CONFIG);
-  const [agentCommand, setAgentCommand] = useState("帮我找到A项目发票，并倒推出对应订单");
-  const [agentInputMode, setAgentInputMode] = useState<AgentInputMode>("text");
+  const [aiModelConfig, setAIModelConfig] = useState<AIModelConfig>(readStoredAIModelConfig);
+  const [agentCommand, setAgentCommand] = useState(storedAgentMemory.command);
+  const [agentInputMode, setAgentInputMode] = useState<AgentInputMode>(storedAgentMemory.inputMode);
   const [agentListening, setAgentListening] = useState(false);
-  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>(AGENT_DEFAULT_MESSAGES);
+  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>(storedAgentMemory.messages);
+  const [agentPlan, setAgentPlan] = useState<AgentPlan>(AGENT_DEFAULT_PLAN);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [log, setLog] = useState([
     "线索：A项目",
@@ -1820,6 +1920,24 @@ export function App() {
                   : activeLayer === "沙盘"
                     ? "A项目发票 · 上下文索引待命"
                     : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const safeConfig: AIModelConfig = { ...aiModelConfig, apiKey: "" };
+    window.localStorage.setItem(AI_MODEL_STORAGE_KEY, JSON.stringify(safeConfig));
+  }, [aiModelConfig]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      AGENT_MEMORY_STORAGE_KEY,
+      JSON.stringify({
+        command: agentCommand,
+        inputMode: agentInputMode,
+        messages: agentMessages.slice(-8),
+      }),
+    );
+  }, [agentCommand, agentInputMode, agentMessages]);
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
     setNodes((current) => {
@@ -2185,6 +2303,13 @@ export function App() {
       (selectedNode.kind === "invoice" ? selectedNode : nodeMap.get("invoice-main"));
     const primaryMatch = matches[0];
     let reply = "我先把这句话当成线索搜索，已在沙盘里标出最接近的节点。";
+    let nextPlan: AgentPlan = {
+      intent: "线索搜索",
+      target: primaryMatch?.title ?? "沙盘全局",
+      action: "高亮最接近的文件节点",
+      next: ["继续补充关键词", "投放新文件", "右键发票索引"],
+      confidence: primaryMatch ? "中" : "低",
+    };
 
     setAgentCommand(command);
     setAgentInputMode(mode);
@@ -2204,6 +2329,13 @@ export function App() {
         setActiveLayer("发票");
         setManualLayerView(true);
         reply = `已锁定 ${focus.title}，并生成 ${generated.length} 个倒推工作项，${missingCount} 项需要补齐。`;
+        nextPlan = {
+          intent: "发票倒推订单",
+          target: focus.title,
+          action: `生成 ${generated.length} 个工作流节点`,
+          next: ["补齐付款凭证", "核对合同/订单", "导出工作流"],
+          confidence: "高",
+        };
       }
     } else if (
       normalized.includes("工作流") ||
@@ -2220,6 +2352,13 @@ export function App() {
       setActiveLayer(missingCount ? "缺口" : "沙盘");
       setManualLayerView(true);
       reply = `已按当前节点生成工作流，发现 ${missingCount} 项前置或缺失文件。`;
+      nextPlan = {
+        intent: "生成补齐工作流",
+        target: selectedNode.title,
+        action: `识别 ${missingCount} 项待补齐`,
+        next: ["编辑工作流", "导出JSON", "继续上传缺失文件"],
+        confidence: "高",
+      };
     } else if (
       normalized.includes("索引") ||
       normalized.includes("同项目") ||
@@ -2237,6 +2376,13 @@ export function App() {
       applyIndex(scope, invoice?.id ?? "invoice-main");
       setActiveLayer("索引云");
       reply = `已执行${DATASETS[scope].trigger}，索引云按金额权重展开。`;
+      nextPlan = {
+        intent: DATASETS[scope].title,
+        target: invoice?.title ?? "发票节点",
+        action: "生成金额权重索引云",
+        next: ["按金额查看气泡", "打开缺口视图", "继续供应商索引"],
+        confidence: "高",
+      };
     } else if (normalized.includes("采购") || normalized.includes("拆分") || normalized.includes("分摊")) {
       if (!nodes.some((node) => ["purchase", "split"].includes(node.kind))) {
         addSampleSpreadsheet();
@@ -2244,6 +2390,13 @@ export function App() {
       setActiveLayer("成本");
       setManualLayerView(true);
       reply = "已进入采购/成本视图，并准备按项目辅助拆分供应商供货或采购明细。";
+      nextPlan = {
+        intent: "采购拆分",
+        target: "采购/供应商线索",
+        action: "切换成本视图并准备项目拆分",
+        next: ["导入采购Excel", "核对项目归属", "生成成本汇总"],
+        confidence: "中",
+      };
     } else if (
       normalized.includes("利润") ||
       normalized.includes("收入") ||
@@ -2255,17 +2408,39 @@ export function App() {
         focusProject(project.id);
         setTopTool("agent");
         reply = `已聚焦 ${project.title}，右侧可以查看收入线索、成本线索和下一步。`;
+        nextPlan = {
+          intent: "项目利润汇总",
+          target: project.title,
+          action: "聚焦项目并计算收入/成本/利润",
+          next: ["框选更多节点", "补齐未拆分采购", "导出项目汇总"],
+          confidence: "高",
+        };
       }
     } else if (primaryMatch) {
       setSelectedNodeId(primaryMatch.id);
       setActiveLayer(layerForNodeKind(primaryMatch.kind));
       setManualLayerView(true);
       reply = `已找到 ${primaryMatch.title}，类型是${kindLabel(primaryMatch.kind)}。`;
+      nextPlan = {
+        intent: "节点定位",
+        target: primaryMatch.title,
+        action: "聚焦命中文件节点",
+        next: ["生成上下文索引", "查看当前节点详情", "继续倒推流程"],
+        confidence: "中",
+      };
     } else {
       setManualLayerView(false);
       reply = "暂时没有命中节点，可以先投放文件，或把指令说得更像文件名、项目名、金额、供应商。";
+      nextPlan = {
+        intent: "未命中",
+        target: "沙盘全局",
+        action: "等待更多线索",
+        next: ["上传文件", "输入项目名", "输入供应商/金额"],
+        confidence: "低",
+      };
     }
 
+    setAgentPlan(nextPlan);
     setLog([
       mode === "voice" ? "Agent：语音指令" : "Agent：文字指令",
       command,
@@ -2499,6 +2674,7 @@ export function App() {
           agentInputMode={agentInputMode}
           agentListening={agentListening}
           agentMessages={agentMessages}
+          agentPlan={agentPlan}
           aiModelConfig={aiModelConfig}
           edgeCount={edges.length}
           nodeCount={nodes.length}
@@ -2800,6 +2976,7 @@ function TopToolPanel({
   agentInputMode,
   agentListening,
   agentMessages,
+  agentPlan,
   aiModelConfig,
   edgeCount,
   nodeCount,
@@ -2817,6 +2994,7 @@ function TopToolPanel({
   agentInputMode: AgentInputMode;
   agentListening: boolean;
   agentMessages: AgentMessage[];
+  agentPlan: AgentPlan;
   aiModelConfig: AIModelConfig;
   edgeCount: number;
   nodeCount: number;
@@ -2917,6 +3095,7 @@ function TopToolPanel({
               </select>
             </label>
           </div>
+          <div className="model-note">API Key 只保存在当前会话，端点、模型和文件策略会记在本机浏览器。</div>
           <div className="model-capabilities">
             <span>线索抽取</span>
             <span>缺口判断</span>
@@ -2953,6 +3132,24 @@ function TopToolPanel({
               {agentListening ? <MicOff size={14} /> : <Mic size={14} />}
               语音
             </button>
+          </div>
+          <div className="agent-plan">
+            <div>
+              <span>识别意图</span>
+              <strong>{agentPlan.intent}</strong>
+            </div>
+            <div>
+              <span>目标线索</span>
+              <strong>{agentPlan.target}</strong>
+            </div>
+            <div>
+              <span>执行动作</span>
+              <strong>{agentPlan.action}</strong>
+            </div>
+            <div>
+              <span>置信度</span>
+              <strong>{agentPlan.confidence}</strong>
+            </div>
           </div>
           <div className="agent-input">
             <textarea
@@ -2991,6 +3188,11 @@ function TopToolPanel({
               <button key={prompt} onClick={() => onAgentRun(prompt, "text")} type="button">
                 {prompt}
               </button>
+            ))}
+          </div>
+          <div className="agent-next">
+            {agentPlan.next.map((item) => (
+              <span key={item}>{item}</span>
             ))}
           </div>
           <div className="agent-dialogue">
@@ -3176,6 +3378,7 @@ function ProjectSummaryPanel({
   const activeSummary = summaries.find((summary) => summary.id === activeId) ?? summaries[0];
   const totalAmount = summaries.reduce((sum, summary) => sum + (summary.amount ?? 0), 0);
   const totalGaps = summaries.reduce((sum, summary) => sum + summary.gapCount, 0);
+  const totalProfit = summaries.reduce((sum, summary) => sum + summary.profitAmount, 0);
 
   return (
     <section className="panel project-panel">
@@ -3191,6 +3394,10 @@ function ProjectSummaryPanel({
         <span>
           <small>待补齐</small>
           <strong>{totalGaps}项</strong>
+        </span>
+        <span>
+          <small>预计利润</small>
+          <strong>{formatAmount(totalProfit) || "无金额"}</strong>
         </span>
       </div>
 
@@ -3216,6 +3423,7 @@ function ProjectSummaryPanel({
           <Metric label="关联线索" value={`${activeSummary.relatedCount}条`} />
           <Metric label="收入线索" value={formatAmount(activeSummary.invoiceAmount) || "无金额"} />
           <Metric label="成本线索" value={formatAmount(activeSummary.costAmount) || "无金额"} />
+          <Metric label="预计利润" value={formatAmount(activeSummary.profitAmount) || "无金额"} />
           <Metric label="下一步" value={activeSummary.nextAction} />
         </div>
       )}

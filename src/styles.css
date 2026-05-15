@@ -345,6 +345,13 @@ body::before {
   outline: none;
 }
 
+.model-note {
+  margin-top: 8px;
+  color: #706a61;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
 .model-capabilities {
   display: flex;
   flex-wrap: wrap;
@@ -388,6 +395,38 @@ body::before {
   border-color: rgba(79, 126, 168, 0.24);
   background: rgba(79, 126, 168, 0.09);
   color: #315f81;
+}
+
+.agent-plan {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.agent-plan div {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid rgba(55, 50, 43, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 254, 249, 0.62);
+}
+
+.agent-plan span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.agent-plan strong {
+  display: block;
+  min-width: 0;
+  margin-top: 3px;
+  color: var(--ink);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-input {
@@ -455,6 +494,23 @@ body::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.agent-next span {
+  min-height: 22px;
+  border: 1px solid rgba(90, 155, 123, 0.16);
+  border-radius: 999px;
+  padding: 5px 8px;
+  background: rgba(90, 155, 123, 0.055);
+  color: #4d7d65;
+  font-size: 10px;
 }
 
 .agent-dialogue {
@@ -1362,7 +1418,7 @@ body::before {
 
 .project-rollup {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
   gap: 7px;
   margin-top: 12px;
 }
