@@ -95,6 +95,7 @@ body::before {
   box-shadow: inset 0 0 18px rgba(79, 126, 168, 0.12);
   display: grid;
   place-items: center;
+  animation: markBreathe 6.4s ease-in-out infinite;
 }
 
 .brand-mark::after {
@@ -118,6 +119,17 @@ body::before {
   margin-top: 1px;
   color: var(--muted);
   font-size: 12px;
+}
+
+@keyframes markBreathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+
+  52% {
+    transform: translateY(-1px) scale(1.045);
+  }
 }
 
 .command {
@@ -233,6 +245,7 @@ body::before {
 }
 
 .layer-button {
+  position: relative;
   width: 100%;
   min-height: 52px;
   border: 1px solid transparent;
@@ -246,6 +259,18 @@ body::before {
   cursor: pointer;
   touch-action: manipulation;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.layer-button::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 140ms ease, opacity 140ms ease;
 }
 
 .layer-button:hover {
@@ -265,6 +290,10 @@ body::before {
   box-shadow: inset 0 0 0 1px rgba(79, 126, 168, 0.08);
 }
 
+.layer-button.active::before {
+  background: rgba(79, 126, 168, 0.58);
+}
+
 .sandbox {
   position: relative;
   min-width: 0;
@@ -272,6 +301,22 @@ body::before {
   overflow: auto;
   contain: layout paint;
   scrollbar-gutter: stable both-edges;
+  background:
+    linear-gradient(180deg, rgba(255, 254, 249, 0.28), rgba(238, 234, 225, 0.18)),
+    linear-gradient(90deg, transparent, rgba(90, 155, 123, 0.045));
+}
+
+.sandbox::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(36, 33, 29, 0.035) 1px, transparent 1px),
+    linear-gradient(rgba(36, 33, 29, 0.025) 1px, transparent 1px);
+  background-size: 88px 88px, 88px 88px;
+  mask-image: linear-gradient(90deg, transparent, black 12%, black 86%, transparent);
 }
 
 .sandbox::after {
@@ -293,13 +338,13 @@ body::before {
   max-width: calc(100% - 346px);
   pointer-events: none;
   user-select: none;
-  color: rgba(36, 33, 29, 0.9);
+  color: rgba(36, 33, 29, 0.86);
   animation: conceptBreathe 7.2s ease-in-out infinite;
 }
 
 .concept-hero h1 {
   margin: 0;
-  font-size: 52px;
+  font-size: 56px;
   font-weight: 620;
   line-height: 0.92;
   letter-spacing: 0;
@@ -311,7 +356,7 @@ body::before {
   margin: 13px 0 0 2px;
   padding-top: 10px;
   border-top: 1px solid rgba(55, 50, 43, 0.16);
-  color: rgba(98, 92, 83, 0.72);
+  color: rgba(98, 92, 83, 0.68);
   font-size: 13px;
   letter-spacing: 0;
 }
@@ -363,13 +408,15 @@ body::before {
 
 .soft-selection {
   position: absolute;
-  left: 300px;
-  top: 132px;
-  width: 540px;
-  height: 358px;
+  left: 286px;
+  top: 126px;
+  width: 570px;
+  height: 390px;
   border: 1px solid rgba(79, 126, 168, 0.1);
-  border-radius: 24px;
-  background: rgba(79, 126, 168, 0.025);
+  border-radius: 22px;
+  background:
+    linear-gradient(135deg, rgba(79, 126, 168, 0.03), rgba(90, 155, 123, 0.025)),
+    rgba(255, 254, 249, 0.16);
   pointer-events: none;
   z-index: 1;
 }
@@ -378,12 +425,12 @@ body::before {
   position: absolute;
   top: 16px;
   left: 20px;
-  width: 270px;
-  padding: 9px;
+  width: 282px;
+  padding: 10px;
   border: 1px dashed rgba(79, 126, 168, 0.28);
   border-radius: 10px;
-  background: rgba(255, 254, 249, 0.72);
-  box-shadow: 0 18px 46px rgba(55, 50, 43, 0.08);
+  background: rgba(255, 254, 249, 0.82);
+  box-shadow: 0 16px 40px rgba(55, 50, 43, 0.075);
   backdrop-filter: blur(18px);
   z-index: 8;
 }
@@ -475,6 +522,12 @@ body::before {
   min-width: 112px;
   --bubble-border: rgba(79, 126, 168, 0.38);
   --bubble-border-strong: rgba(79, 126, 168, 0.62);
+  --breath-delay: 0s;
+  --breath-drift: 1.5px;
+  --breath-duration: 5.6s;
+  --breath-lift: -6px;
+  --breath-mid-scale: 1.018;
+  --breath-scale: 1.034;
   border: 2.5px dashed rgba(79, 126, 168, 0.38);
   border-color: var(--bubble-border);
   border-radius: 999px;
@@ -492,13 +545,28 @@ body::before {
   touch-action: none;
   user-select: none;
   transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease,
-    opacity 160ms ease, scale 160ms ease, translate 160ms ease;
+    left 220ms cubic-bezier(0.2, 0.95, 0.22, 1.08),
+    opacity 160ms ease,
+    scale 160ms ease,
+    top 220ms cubic-bezier(0.2, 0.95, 0.22, 1.08),
+    translate 160ms ease;
   z-index: 2;
   transform-origin: center;
   scale: 1;
   translate: 0 0;
   will-change: transform;
-  animation: bubbleBreatheMove 5.6s ease-in-out infinite;
+  animation: bubbleBreatheMove var(--breath-duration) ease-in-out infinite;
+  animation-delay: var(--breath-delay);
+}
+
+.bubble::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px dashed rgba(255, 255, 255, 0.58);
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.62;
 }
 
 .bubble:hover,
@@ -515,6 +583,8 @@ body::before {
   border-color: var(--bubble-border-strong);
   box-shadow: 0 16px 36px rgba(55, 50, 43, 0.12);
   animation-play-state: paused;
+  transition: border-color 90ms ease, box-shadow 90ms ease, opacity 90ms ease, scale 90ms ease,
+    translate 90ms ease;
 }
 
 .bubble.layer-match {
@@ -538,7 +608,9 @@ body::before {
 }
 
 .bubble-cloud {
-  animation: pop 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both, bubbleBreatheMove 5.6s 420ms ease-in-out infinite;
+  animation:
+    pop 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both,
+    bubbleBreatheMove var(--breath-duration) 420ms ease-in-out infinite;
 }
 
 @keyframes pop {
@@ -555,11 +627,12 @@ body::before {
   }
 
   50% {
-    transform: translate3d(0, -6px, 0) scale(1.034);
+    transform: translate3d(0, var(--breath-lift), 0) scale(var(--breath-scale));
   }
 
   72% {
-    transform: translate3d(2px, -3px, 0) scale(1.018);
+    transform: translate3d(var(--breath-drift), calc(var(--breath-lift) * 0.52), 0)
+      scale(var(--breath-mid-scale));
   }
 }
 
@@ -1391,7 +1464,10 @@ body::before {
     top: 10px;
     left: 10px;
     width: calc(100% - 28px);
+    max-height: 218px;
     padding: 9px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .drop-line {

@@ -18,6 +18,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { PointerEvent, useCallback, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 
 type NodeKind =
   | "project"
@@ -82,6 +83,10 @@ type DragState = {
   nodeX: number;
   nodeY: number;
 };
+
+const BUBBLE_COLLISION_GAP = 18;
+const BUBBLE_COLLISION_PASSES = 3;
+const BUBBLE_MAX_PUSH = 40;
 
 type ContextMenuState = {
   x: number;
@@ -162,8 +167,8 @@ const INITIAL_NODES: GraphNode[] = [
     title: "A项目",
     subtitle: "宣传物料",
     amount: 246800,
-    x: 140,
-    y: 214,
+    x: 148,
+    y: 258,
     width: 158,
     height: 76,
   },
@@ -236,12 +241,12 @@ function initialNodesForViewport() {
   if (!isCompactViewport()) return INITIAL_NODES;
 
   const compactLayout: Record<string, Pick<GraphNode, "x" | "y" | "width" | "height">> = {
-    "project-a": { x: 38, y: 142, width: 116, height: 62 },
-    "project-b": { x: 42, y: 392, width: 96, height: 58 },
-    "supplier-a": { x: 174, y: 108, width: 112, height: 58 },
-    "invoice-main": { x: 118, y: 294, width: 164, height: 66 },
-    "payment-a": { x: 204, y: 206, width: 104, height: 58 },
-    "delivery-a": { x: 188, y: 418, width: 104, height: 58 },
+    "project-a": { x: 36, y: 278, width: 116, height: 62 },
+    "project-b": { x: 42, y: 500, width: 96, height: 58 },
+    "supplier-a": { x: 178, y: 248, width: 112, height: 58 },
+    "invoice-main": { x: 116, y: 380, width: 164, height: 66 },
+    "payment-a": { x: 204, y: 316, width: 104, height: 58 },
+    "delivery-a": { x: 188, y: 532, width: 104, height: 58 },
   };
 
   return INITIAL_NODES.map((node) => ({
@@ -1435,6 +1440,60 @@ function nodeCenter(node: GraphNode) {
   };
 }
 
+function moveGraphNode(node: GraphNode, dx: number, dy: number) {
+  return {
+    ...node,
+    x: Math.max(8, node.x + dx),
+    y: Math.max(8, node.y + dy),
+  };
+}
+
+function resolveSameKindBubbleCollisions(nodes: GraphNode[], activeId?: string) {
+  let resolved = nodes.map((node) => ({ ...node }));
+
+  for (let pass = 0; pass < BUBBLE_COLLISION_PASSES; pass += 1) {
+    for (let index = 0; index < resolved.length; index += 1) {
+      for (let nextIndex = index + 1; nextIndex < resolved.length; nextIndex += 1) {
+        const a = resolved[index];
+        const b = resolved[nextIndex];
+        if (a.kind !== b.kind) continue;
+
+        const aCenter = nodeCenter(a);
+        const bCenter = nodeCenter(b);
+        const radiusX = (a.width + b.width) / 2 + BUBBLE_COLLISION_GAP;
+        const radiusY = (a.height + b.height) / 2 + BUBBLE_COLLISION_GAP;
+        let dx = bCenter.x - aCenter.x;
+        let dy = bCenter.y - aCenter.y;
+        const normalized = Math.hypot(dx / radiusX, dy / radiusY);
+        if (normalized >= 1) continue;
+
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+          const seed = a.id.localeCompare(b.id) > 0 ? 1 : -1;
+          dx = seed;
+          dy = 0.36 * seed;
+        }
+
+        const scale = Math.max(normalized, 0.12);
+        const correctionX = clampPush(dx * (1 / scale - 1));
+        const correctionY = clampPush(dy * (1 / scale - 1));
+        const activeA = a.id === activeId;
+        const activeB = b.id === activeId;
+        const aShare = activeA ? 0.18 : activeB ? 0.82 : 0.5;
+        const bShare = 1 - aShare;
+
+        resolved[index] = moveGraphNode(a, -correctionX * aShare, -correctionY * aShare);
+        resolved[nextIndex] = moveGraphNode(b, correctionX * bShare, correctionY * bShare);
+      }
+    }
+  }
+
+  return resolved;
+}
+
+function clampPush(value: number) {
+  return Math.max(-BUBBLE_MAX_PUSH, Math.min(BUBBLE_MAX_PUSH, value));
+}
+
 function edgePath(from: GraphNode, to: GraphNode) {
   const a = nodeCenter(from);
   const b = nodeCenter(to);
@@ -1560,9 +1619,10 @@ export function App() {
     projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
-    setNodes((current) =>
-      current.map((node) => (node.id === id ? { ...node, x, y } : node)),
-    );
+    setNodes((current) => {
+      const moved = current.map((node) => (node.id === id ? { ...node, x, y } : node));
+      return resolveSameKindBubbleCollisions(moved, id);
+    });
   }, []);
 
   const mountIntakeResult = useCallback((result: IntakeResult, kind: IntakeKind, token: number) => {
@@ -2458,6 +2518,8 @@ function GraphBubble({
   projectFocused: boolean;
   selected: boolean;
 }) {
+  const motionStyle = bubbleMotionStyle(node.id);
+
   return (
     <div
       className={`bubble bubble-${node.kind} ${selected ? "selected" : ""} ${
@@ -2470,7 +2532,7 @@ function GraphBubble({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       style={{
-        animationDelay: node.kind === "cloud" ? undefined : `${-(node.id.length % 6) * 0.55}s`,
+        ...motionStyle,
         left: node.x,
         top: node.y,
         width: node.width,
@@ -2493,6 +2555,25 @@ function GraphBubble({
       )}
     </div>
   );
+}
+
+function bubbleMotionStyle(id: string): CSSProperties & Record<string, string> {
+  const seed = [...id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  const lift = 4.8 + (seed % 4) * 0.8;
+  const drift = ((seed % 5) - 2) * 0.85;
+  const scale = 1.024 + (seed % 4) * 0.004;
+  const midScale = 1.012 + (seed % 3) * 0.004;
+  const duration = 5.2 + (seed % 5) * 0.34;
+  const delay = -(seed % 7) * 0.38;
+
+  return {
+    "--breath-delay": `${delay}s`,
+    "--breath-duration": `${duration}s`,
+    "--breath-drift": `${drift}px`,
+    "--breath-lift": `-${lift}px`,
+    "--breath-mid-scale": String(midScale),
+    "--breath-scale": String(scale),
+  };
 }
 
 function NodeGlyph({ kind }: { kind: NodeKind }) {
