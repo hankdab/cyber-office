@@ -151,6 +151,17 @@ type PurchaseLine = {
 
 type LayerLabel = "沙盘" | "项目" | "收入" | "成本" | "发票" | "缺口" | "索引云";
 type TopTool = "deepseek" | "graph" | null;
+type DeepSeekMode = "local" | "cloud";
+type DeepSeekFilePolicy = "local-first" | "metadata-only" | "manual-review";
+
+type DeepSeekConfig = {
+  mode: DeepSeekMode;
+  endpoint: string;
+  model: string;
+  apiKey: string;
+  filePolicy: DeepSeekFilePolicy;
+};
+
 type WorkflowStatus = "done" | "active" | "missing" | "next";
 
 type WorkflowStep = {
@@ -174,6 +185,14 @@ type ProjectSummary = {
 };
 
 const money = new Intl.NumberFormat("zh-CN");
+
+const DEEPSEEK_DEFAULT_CONFIG: DeepSeekConfig = {
+  mode: "local",
+  endpoint: "http://127.0.0.1:11434",
+  model: "deepseek-r1:7b",
+  apiKey: "",
+  filePolicy: "local-first",
+};
 
 const INITIAL_NODES: GraphNode[] = [
   {
@@ -1533,6 +1552,18 @@ function nodeMatchesLayer(node: GraphNode, layer: LayerLabel) {
   return node.kind === "cloud" || node.kind === "invoice";
 }
 
+function layerForNodeKind(kind: NodeKind): LayerLabel {
+  if (kind === "project") return "项目";
+  if (kind === "invoice") return "发票";
+  if (kind === "cloud") return "索引云";
+  if (["quote", "contract", "order", "payment"].includes(kind)) return "收入";
+  if (["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(kind)) {
+    return "成本";
+  }
+  if (kind === "missing") return "缺口";
+  return "沙盘";
+}
+
 function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
   if (layer === "项目") {
     return [...nodes]
@@ -1540,6 +1571,63 @@ function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
       .sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0))[0]?.id ?? "project-a";
   }
   return nodes.find((node) => nodeMatchesLayer(node, layer))?.id ?? "invoice-main";
+}
+
+function normalizeSearchText(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[¥￥,\s/_\\.\-·:：。()（）\[\]【】]+/g, "");
+}
+
+function searchAliasesForNode(node: GraphNode) {
+  const aliases: Partial<Record<NodeKind, string>> = {
+    project: "项目 沙盘 金额 利润 成本 收入 框选 汇总",
+    invoice: "发票 pdf 上下文 索引 同项目发票 本月发票 供应商 倒推订单 付款凭证",
+    supplier: "供应商 供货 采购 亚克力 展架 多项目拆分",
+    payment: "付款 回款 凭证 资金 支付",
+    delivery: "供货单 送货 验收 物流",
+    cloud: "索引云 词云 同类型 金额越大显示越大",
+    order: "订单 客户订单 销售收入 后置流程",
+    purchase: "采购记录 excel 采购物品 明细 拆分 成本",
+    quote: "报价单 前置 合同",
+    contract: "合同 po 前置 订单",
+    approval: "资金审批 审批表 付款 前置流程",
+    photo: "项目照片 验收 现场 图片 jpg png",
+    activity: "送活动 送货活动 执行 活动",
+    missing: "缺口 待补齐 前置流程 缺文件",
+    split: "项目拆分 多项目 采购拆分 分摊",
+  };
+  return aliases[node.kind] ?? "";
+}
+
+function nodeSearchText(node: GraphNode) {
+  return normalizeSearchText(
+    [
+      node.id,
+      node.title,
+      node.subtitle ?? "",
+      node.status ?? "",
+      kindLabel(node.kind),
+      searchAliasesForNode(node),
+      formatAmount(node.amount),
+      node.amount == null ? "" : String(node.amount),
+    ].join(" "),
+  );
+}
+
+function findSearchMatches(nodes: GraphNode[], query: string) {
+  const normalizedQuery = normalizeSearchText(query);
+  if (!normalizedQuery) return [];
+  return nodes.filter((node) => nodeSearchText(node).includes(normalizedQuery));
+}
+
+function deepSeekPolicyLabel(policy: DeepSeekFilePolicy) {
+  const labels: Record<DeepSeekFilePolicy, string> = {
+    "local-first": "本地优先",
+    "metadata-only": "仅上传元数据",
+    "manual-review": "人工确认",
+  };
+  return labels[policy];
 }
 
 function projectToken(project: GraphNode) {
@@ -1615,6 +1703,8 @@ export function App() {
   const [activeLayer, setActiveLayer] = useState<LayerLabel>("沙盘");
   const [manualLayerView, setManualLayerView] = useState(false);
   const [topTool, setTopTool] = useState<TopTool>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [deepSeekConfig, setDeepSeekConfig] = useState<DeepSeekConfig>(DEEPSEEK_DEFAULT_CONFIG);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [log, setLog] = useState([
     "线索：A项目",
@@ -1628,6 +1718,12 @@ export function App() {
   const activeDataset = activeScope ? DATASETS[activeScope] : null;
   const activeLayerCount = nodes.filter((node) => nodeMatchesLayer(node, activeLayer)).length;
   const workflowMissingCount = workflowSteps.filter((step) => step.status === "missing").length;
+  const searchMatches = useMemo(() => findSearchMatches(nodes, searchQuery), [nodes, searchQuery]);
+  const searchMatchIds = useMemo(
+    () => new Set(searchMatches.map((node) => node.id)),
+    [searchMatches],
+  );
+  const searchActive = normalizeSearchText(searchQuery).length > 0;
 
   const edges = useMemo<Edge[]>(() => {
     const cloudEdges = nodes
@@ -1638,6 +1734,22 @@ export function App() {
   const projectSummaries = useMemo(() => buildProjectSummaries(nodes, edges), [edges, nodes]);
   const activeProjectSummary =
     projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
+  const commandHint =
+    topTool === "deepseek"
+      ? "DeepSeek接入 · 云端/本地整理引擎"
+      : topTool === "graph"
+        ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
+        : activeDataset
+          ? `${activeDataset.title} · 金额越大显示越大`
+          : activeLayer === "项目" && activeProjectSummary
+            ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
+            : manualLayerView
+              ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
+              : intakeResult
+                ? `${intakeResult.title} · ${intakeResult.gaps.length}个缺口待补齐`
+                : activeLayer === "沙盘"
+                  ? "A项目发票 · 上下文索引待命"
+                  : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`;
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
     setNodes((current) => {
@@ -1732,6 +1844,91 @@ export function App() {
     setManualLayerView(false);
     setSelectedNodeId("invoice-main");
     setLog(["线索：A项目", "线索：供应商甲", "线索：2026年5月", "线索：¥12,800"]);
+  };
+
+  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const nextQuery = event.currentTarget.value;
+    const matches = findSearchMatches(nodes, nextQuery);
+    setSearchQuery(nextQuery);
+    setTopTool(null);
+    setContextMenu(null);
+    if (matches[0]) {
+      setSelectedNodeId(matches[0].id);
+    }
+  };
+
+  const runSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    const matches = findSearchMatches(nodes, query);
+    setTopTool(null);
+    setContextMenu(null);
+    setActiveScope(null);
+
+    if (!normalizeSearchText(query)) {
+      setSearchQuery("");
+      return;
+    }
+
+    if (!matches.length) {
+      setManualLayerView(false);
+      setLog(["索引搜索", query, "命中：0", "可先投放文件补线索"]);
+      return;
+    }
+
+    const focus = matches[0];
+    setSelectedNodeId(focus.id);
+    setActiveLayer(layerForNodeKind(focus.kind));
+    setManualLayerView(true);
+    setLog([
+      "索引搜索",
+      query,
+      `命中：${matches.length}`,
+      `${kindLabel(focus.kind)}：${focus.title}`,
+    ]);
+  };
+
+  const clearSearch = () => {
+    setSearchQuery("");
+    setLog(["搜索：已清空", "视图：自由沙盘", "节点可拖拽", "右键发票索引"]);
+  };
+
+  const updateDeepSeekConfig = (patch: Partial<DeepSeekConfig>) => {
+    setDeepSeekConfig((current) => {
+      const next = { ...current, ...patch };
+      if (patch.mode && patch.mode !== current.mode) {
+        return patch.mode === "cloud"
+          ? { ...next, endpoint: "https://api.deepseek.com", model: "deepseek-chat" }
+          : { ...next, endpoint: "http://127.0.0.1:11434", model: "deepseek-r1:7b" };
+      }
+      return next;
+    });
+  };
+
+  const probeDeepSeek = () => {
+    const keyReady = deepSeekConfig.apiKey.trim().length > 0;
+    setLog([
+      "DeepSeek：连接检查",
+      deepSeekConfig.mode === "cloud" ? (keyReady ? "云端Key已填写" : "云端Key待填") : "本地Ollama通道",
+      deepSeekConfig.model || "模型待填写",
+      `文件策略：${deepSeekPolicyLabel(deepSeekConfig.filePolicy)}`,
+    ]);
+  };
+
+  const draftDeepSeekStrategy = () => {
+    const generated = buildWorkflowFromContext(intakeResult, selectedNode);
+    const missingCount = generated.filter((step) => step.status === "missing").length;
+    setWorkflowSteps(generated);
+    setWorkflowEditing(false);
+    setWorkflowExportText("");
+    setManualLayerView(true);
+    setActiveLayer(missingCount ? "缺口" : layerForNodeKind(selectedNode.kind));
+    setLog([
+      "DeepSeek：整理策略",
+      `${generated.length}个工作项`,
+      `${missingCount}项待补齐`,
+      deepSeekPolicyLabel(deepSeekConfig.filePolicy),
+    ]);
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>, node: GraphNode) => {
@@ -2009,26 +2206,28 @@ export function App() {
             <span>自由业务沙盘</span>
           </div>
         </div>
-        <div className="command">
+        <form
+          className={`command ${searchActive ? "searching" : ""}`}
+          onClick={(event) => event.stopPropagation()}
+          onSubmit={runSearch}
+        >
           <Search size={15} />
-          <span>
-            {topTool === "deepseek"
-              ? "DeepSeek接入 · 云端/本地整理引擎"
-              : topTool === "graph"
-              ? `本地图谱 · ${nodes.length}个节点 / ${edges.length}条关系`
-              : activeDataset
-              ? `${activeDataset.title} · 金额越大显示越大`
-              : activeLayer === "项目" && activeProjectSummary
-              ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
-              : manualLayerView
-              ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
-              : intakeResult
-              ? `${intakeResult.title} · ${intakeResult.gaps.length}个缺口待补齐`
-              : activeLayer === "沙盘"
-              ? "A项目发票 · 上下文索引待命"
-              : `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`}
-          </span>
-        </div>
+          <input
+            aria-label="索引搜索"
+            onChange={handleSearchChange}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") clearSearch();
+            }}
+            placeholder={commandHint}
+            value={searchQuery}
+          />
+          {searchActive && <span className="command-count">{searchMatches.length}命中</span>}
+          {searchActive && (
+            <button className="command-clear" onClick={clearSearch} type="button">
+              清空
+            </button>
+          )}
+        </form>
         <div className="model-row">
           <button
             className={`model-chip ${topTool === "deepseek" ? "active" : ""}`}
@@ -2038,7 +2237,7 @@ export function App() {
             }}
             type="button"
           >
-            DeepSeek ready
+            {deepSeekConfig.mode === "cloud" ? "DeepSeek cloud" : "DeepSeek local"}
           </button>
           <button
             className={`model-chip ${topTool === "graph" ? "active" : ""}`}
@@ -2055,8 +2254,12 @@ export function App() {
 
       {topTool && (
         <TopToolPanel
+          deepSeekConfig={deepSeekConfig}
           edgeCount={edges.length}
           nodeCount={nodes.length}
+          onDeepSeekConfigChange={updateDeepSeekConfig}
+          onDeepSeekDraft={draftDeepSeekStrategy}
+          onDeepSeekProbe={probeDeepSeek}
           tool={topTool}
         />
       )}
@@ -2121,9 +2324,17 @@ export function App() {
 
           {nodes.map((node) => (
             <GraphBubble
-              dimmed={activeLayer !== "沙盘" && !nodeMatchesLayer(node, activeLayer)}
+              dimmed={
+                searchActive
+                  ? !searchMatchIds.has(node.id)
+                  : activeLayer !== "沙盘" && !nodeMatchesLayer(node, activeLayer)
+              }
               dragging={dragState?.id === node.id}
-              emphasized={activeLayer !== "沙盘" && nodeMatchesLayer(node, activeLayer)}
+              emphasized={
+                searchActive
+                  ? searchMatchIds.has(node.id)
+                  : activeLayer !== "沙盘" && nodeMatchesLayer(node, activeLayer)
+              }
               key={node.id}
               node={node}
               onContextMenu={openContextMenu}
@@ -2131,6 +2342,7 @@ export function App() {
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               projectFocused={activeLayer === "项目" && node.kind === "project"}
+              searchMatched={searchActive && searchMatchIds.has(node.id)}
               selected={selectedNodeId === node.id}
             />
           ))}
@@ -2334,47 +2546,129 @@ function IntakeDock({
 }
 
 function TopToolPanel({
+  deepSeekConfig,
   edgeCount,
   nodeCount,
+  onDeepSeekConfigChange,
+  onDeepSeekDraft,
+  onDeepSeekProbe,
   tool,
 }: {
+  deepSeekConfig: DeepSeekConfig;
   edgeCount: number;
   nodeCount: number;
+  onDeepSeekConfigChange: (patch: Partial<DeepSeekConfig>) => void;
+  onDeepSeekDraft: () => void;
+  onDeepSeekProbe: () => void;
   tool: Exclude<TopTool, null>;
 }) {
   const isDeepSeek = tool === "deepseek";
+  const deepSeekStatus =
+    deepSeekConfig.mode === "cloud"
+      ? deepSeekConfig.apiKey.trim()
+        ? "云端就绪"
+        : "等待 Key"
+      : "本地优先";
+
   return (
-    <div className="top-tool-panel" onClick={(event) => event.stopPropagation()}>
-      <div className="panel-title">
-        {isDeepSeek ? <BrainCircuit size={17} /> : <Network size={17} />}
-        <h2>{isDeepSeek ? "DeepSeek 接入" : "Local graph"}</h2>
+    <div
+      className={`top-tool-panel ${isDeepSeek ? "deepseek-panel" : ""}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="tool-panel-head">
+        <div className="panel-title">
+          {isDeepSeek ? <BrainCircuit size={17} /> : <Network size={17} />}
+          <h2>{isDeepSeek ? "DeepSeek 接入" : "Local graph"}</h2>
+        </div>
+        {isDeepSeek && <span className="tool-status">{deepSeekStatus}</span>}
       </div>
-      <p>
-        {isDeepSeek
-          ? "用于文件线索抽取、缺口判断、项目拆分建议。当前 demo 先保留本地解析，后续再接 API Key。"
-          : "当前沙盘关系图在浏览器本地运行，可继续扩展为 IndexedDB 持久化和节点导出。"}
-      </p>
-      <div className="tool-grid">
-        {isDeepSeek ? (
-          <>
-            <span>云端 API</span>
-            <strong>待配置</strong>
-            <span>本地模型</span>
-            <strong>可接 Ollama</strong>
-            <span>文件策略</span>
-            <strong>本地优先</strong>
-          </>
-        ) : (
-          <>
+      {isDeepSeek ? (
+        <>
+          <p>给文件线索抽取、缺口判断、项目拆分和发票倒推订单预留真实模型入口。</p>
+          <div className="deepseek-segment" aria-label="DeepSeek模式">
+            <button
+              className={deepSeekConfig.mode === "local" ? "active" : ""}
+              onClick={() => onDeepSeekConfigChange({ mode: "local" })}
+              type="button"
+            >
+              本地模型
+            </button>
+            <button
+              className={deepSeekConfig.mode === "cloud" ? "active" : ""}
+              onClick={() => onDeepSeekConfigChange({ mode: "cloud" })}
+              type="button"
+            >
+              云端 API
+            </button>
+          </div>
+          <div className="deepseek-grid">
+            <label className="config-field">
+              <span>{deepSeekConfig.mode === "cloud" ? "API 地址" : "Ollama 地址"}</span>
+              <input
+                onChange={(event) => onDeepSeekConfigChange({ endpoint: event.currentTarget.value })}
+                value={deepSeekConfig.endpoint}
+              />
+            </label>
+            <label className="config-field">
+              <span>模型</span>
+              <input
+                onChange={(event) => onDeepSeekConfigChange({ model: event.currentTarget.value })}
+                value={deepSeekConfig.model}
+              />
+            </label>
+            {deepSeekConfig.mode === "cloud" && (
+              <label className="config-field config-field-wide">
+                <span>API Key</span>
+                <input
+                  onChange={(event) => onDeepSeekConfigChange({ apiKey: event.currentTarget.value })}
+                  placeholder="sk-..."
+                  type="password"
+                  value={deepSeekConfig.apiKey}
+                />
+              </label>
+            )}
+            <label className="config-field config-field-wide">
+              <span>文件策略</span>
+              <select
+                onChange={(event) =>
+                  onDeepSeekConfigChange({ filePolicy: event.currentTarget.value as DeepSeekFilePolicy })
+                }
+                value={deepSeekConfig.filePolicy}
+              >
+                <option value="local-first">本地优先</option>
+                <option value="metadata-only">仅上传元数据</option>
+                <option value="manual-review">人工确认</option>
+              </select>
+            </label>
+          </div>
+          <div className="deepseek-capabilities">
+            <span>线索抽取</span>
+            <span>缺口判断</span>
+            <span>项目拆分</span>
+            <span>发票倒推订单</span>
+          </div>
+          <div className="tool-actions">
+            <button onClick={onDeepSeekProbe} type="button">
+              测试连接
+            </button>
+            <button className="primary" onClick={onDeepSeekDraft} type="button">
+              生成整理策略
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>沙盘关系图在浏览器本地运行，后续可切到 IndexedDB 持久化、节点导出和向量索引。</p>
+          <div className="tool-grid">
             <span>节点</span>
             <strong>{nodeCount}</strong>
             <span>关系</span>
             <strong>{edgeCount}</strong>
             <span>存储</span>
             <strong>当前会话</strong>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2593,6 +2887,7 @@ function GraphBubble({
   onPointerMove,
   onPointerUp,
   projectFocused,
+  searchMatched,
   selected,
 }: {
   dimmed: boolean;
@@ -2604,6 +2899,7 @@ function GraphBubble({
   onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
   projectFocused: boolean;
+  searchMatched: boolean;
   selected: boolean;
 }) {
   const motionStyle = bubbleMotionStyle(node.id);
@@ -2613,6 +2909,8 @@ function GraphBubble({
       className={`bubble bubble-${node.kind} ${selected ? "selected" : ""} ${
         dragging ? "dragging" : ""
       } ${projectFocused ? "project-focus" : ""} ${emphasized ? "layer-match" : ""} ${
+        searchMatched ? "search-match" : ""
+      } ${
         dimmed ? "dimmed" : ""
       }`}
       onContextMenu={(event) => onContextMenu(event, node)}
