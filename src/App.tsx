@@ -84,6 +84,21 @@ type DragState = {
   nodeY: number;
 };
 
+type IntakeDockPosition = {
+  x: number;
+  y: number;
+};
+
+type IntakeDockDragState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  dockX: number;
+  dockY: number;
+  width: number;
+  height: number;
+};
+
 const BUBBLE_COLLISION_GAP = 18;
 const BUBBLE_COLLISION_PASSES = 3;
 const BUBBLE_MAX_PUSH = 40;
@@ -253,6 +268,10 @@ function initialNodesForViewport() {
     ...node,
     ...compactLayout[node.id],
   }));
+}
+
+function initialIntakeDockPosition(): IntakeDockPosition {
+  return isCompactViewport() ? { x: 10, y: 10 } : { x: 20, y: 16 };
 }
 
 const BASE_EDGES: Edge[] = [
@@ -1591,6 +1610,8 @@ export function App() {
   const [selectedNodeId, setSelectedNodeId] = useState("invoice-main");
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [intakeDockPosition, setIntakeDockPosition] = useState<IntakeDockPosition>(initialIntakeDockPosition);
+  const [intakeDockDrag, setIntakeDockDrag] = useState<IntakeDockDragState | null>(null);
   const [activeLayer, setActiveLayer] = useState<LayerLabel>("沙盘");
   const [manualLayerView, setManualLayerView] = useState(false);
   const [topTool, setTopTool] = useState<TopTool>(null);
@@ -1735,6 +1756,49 @@ export function App() {
       dragState.nodeX + event.clientX - dragState.startX,
       dragState.nodeY + event.clientY - dragState.startY,
     );
+  };
+
+  const handleIntakeDockPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button,input")) return;
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    setContextMenu(null);
+    setTopTool(null);
+    setIntakeDockDrag({
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      dockX: intakeDockPosition.x,
+      dockY: intakeDockPosition.y,
+      width: rect.width,
+      height: rect.height,
+    });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleIntakeDockPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!intakeDockDrag) return;
+
+    const nextX = intakeDockDrag.dockX + event.clientX - intakeDockDrag.startX;
+    const nextY = intakeDockDrag.dockY + event.clientY - intakeDockDrag.startY;
+    const canvas = canvasRef.current;
+    const maxX = Math.max(8, (canvas?.clientWidth ?? 980) - intakeDockDrag.width - 12);
+    const maxY = Math.max(8, (canvas?.clientHeight ?? 680) - intakeDockDrag.height - 12);
+    setIntakeDockPosition({
+      x: Math.min(maxX, Math.max(8, nextX)),
+      y: Math.min(maxY, Math.max(8, nextY)),
+    });
+  };
+
+  const handleIntakeDockPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!intakeDockDrag) return;
+    try {
+      event.currentTarget.releasePointerCapture(intakeDockDrag.pointerId);
+    } catch {
+      // The browser may release capture automatically when the pointer leaves.
+    }
+    setIntakeDockDrag(null);
   };
 
   const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
@@ -2024,13 +2088,18 @@ export function App() {
 
           <IntakeDock
             fileInputRef={fileInputRef}
+            isDraggingDock={Boolean(intakeDockDrag)}
             isDraggingFiles={isDraggingFiles}
             onDragState={setIsDraggingFiles}
             onDrop={handleDrop}
             onFileInput={handleFileInput}
+            onPointerDown={handleIntakeDockPointerDown}
+            onPointerMove={handleIntakeDockPointerMove}
+            onPointerUp={handleIntakeDockPointerUp}
             onPickFiles={() => fileInputRef.current?.click()}
             onPreset={(preset) => addIntakeResult(preset.kind, preset.fileName)}
             onSampleSheet={addSampleSpreadsheet}
+            position={intakeDockPosition}
           />
 
           <svg className="edge-layer" aria-hidden="true">
@@ -2179,26 +2248,38 @@ export function App() {
 
 function IntakeDock({
   fileInputRef,
+  isDraggingDock,
   isDraggingFiles,
   onDragState,
   onDrop,
   onFileInput,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
   onPickFiles,
   onPreset,
   onSampleSheet,
+  position,
 }: {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
+  isDraggingDock: boolean;
   isDraggingFiles: boolean;
   onDragState: (active: boolean) => void;
   onDrop: (event: React.DragEvent<HTMLDivElement>) => void;
   onFileInput: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
   onPickFiles: () => void;
   onPreset: (preset: IntakePreset) => void;
   onSampleSheet: () => void;
+  position: IntakeDockPosition;
 }) {
   return (
     <div
-      className={`intake-dock ${isDraggingFiles ? "dragging" : ""}`}
+      className={`intake-dock ${isDraggingFiles ? "dragging-files" : ""} ${
+        isDraggingDock ? "dragging-dock" : ""
+      }`}
       onClick={(event) => event.stopPropagation()}
       onDragEnter={(event) => {
         event.preventDefault();
@@ -2210,6 +2291,13 @@ function IntakeDock({
       }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      style={{
+        left: position.x,
+        top: position.y,
+      }}
     >
       <div className="intake-head">
         <span>
