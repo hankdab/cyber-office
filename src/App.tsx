@@ -1881,7 +1881,7 @@ export function App() {
         <div className="brand">
           <div className="brand-mark" />
           <div>
-            <strong>赛博office</strong>
+            <strong>cyber office</strong>
             <span>自由业务沙盘</span>
           </div>
         </div>
@@ -1957,6 +1957,11 @@ export function App() {
         </aside>
 
         <section className="sandbox" ref={canvasRef}>
+          <div className="concept-hero" aria-label="cyber office">
+            <h1>cyber office</h1>
+            <p>自由线索串联所有文件</p>
+          </div>
+
           <IntakeDock
             fileInputRef={fileInputRef}
             isDraggingFiles={isDraggingFiles}
