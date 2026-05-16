@@ -104,6 +104,32 @@ type IntakeDockDragState = {
   height: number;
 };
 
+type SelectionDragState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+};
+
+type SelectionBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+type SelectionSummary = {
+  count: number;
+  projectCount: number;
+  fileCount: number;
+  projectAmount: number;
+  incomeAmount: number;
+  costAmount: number;
+  profitAmount: number;
+  gapCount: number;
+};
+
 const BUBBLE_COLLISION_GAP = 18;
 const BUBBLE_COLLISION_PASSES = 3;
 const BUBBLE_MAX_PUSH = 40;
@@ -1653,6 +1679,80 @@ function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
   return nodes.find((node) => nodeMatchesLayer(node, layer))?.id ?? "invoice-main";
 }
 
+function selectionBoxFromDrag(drag: SelectionDragState): SelectionBox {
+  const x = Math.min(drag.startX, drag.currentX);
+  const y = Math.min(drag.startY, drag.currentY);
+  return {
+    x,
+    y,
+    width: Math.abs(drag.currentX - drag.startX),
+    height: Math.abs(drag.currentY - drag.startY),
+  };
+}
+
+function selectionBoxStyle(box: SelectionBox): CSSProperties {
+  return {
+    left: box.x,
+    top: box.y,
+    width: box.width,
+    height: box.height,
+  };
+}
+
+function rectsIntersect(a: SelectionBox, b: SelectionBox) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+function nodeSelectionBox(node: GraphNode): SelectionBox {
+  return {
+    x: node.x,
+    y: node.y,
+    width: node.width,
+    height: node.height,
+  };
+}
+
+function summarizeSelection(nodes: GraphNode[]): SelectionSummary {
+  const incomeAmount = nodes
+    .filter((node) => ["quote", "contract", "order", "invoice", "payment"].includes(node.kind))
+    .reduce((sum, node) => sum + (node.amount ?? 0), 0);
+  const costAmount = nodes
+    .filter((node) => ["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(node.kind))
+    .reduce((sum, node) => sum + (node.amount ?? 0), 0);
+
+  return {
+    count: nodes.length,
+    projectCount: nodes.filter((node) => node.kind === "project").length,
+    fileCount: nodes.filter((node) => node.kind !== "project" && node.kind !== "cloud").length,
+    projectAmount: nodes
+      .filter((node) => node.kind === "project")
+      .reduce((sum, node) => sum + (node.amount ?? 0), 0),
+    incomeAmount,
+    costAmount,
+    profitAmount: incomeAmount - costAmount,
+    gapCount: nodes.filter((node) => node.kind === "missing" || node.statusTone === "warn").length,
+  };
+}
+
+function collectProjectSelectionIds(projectId: string, nodes: GraphNode[], edges: Edge[]) {
+  const project = nodes.find((node) => node.id === projectId);
+  if (!project) return [];
+  const ids = new Set([project.id]);
+
+  edges.forEach((edge) => {
+    if (edge.from === project.id) ids.add(edge.to);
+    if (edge.to === project.id) ids.add(edge.from);
+  });
+
+  nodes.forEach((node) => {
+    if (node.id !== project.id && nodeMentionsProject(node, project)) {
+      ids.add(node.id);
+    }
+  });
+
+  return [...ids].filter((id) => nodes.some((node) => node.id === id));
+}
+
 function normalizeSearchText(value: string) {
   return value
     .toLowerCase()
@@ -1863,6 +1963,8 @@ export function App() {
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [intakeDockPosition, setIntakeDockPosition] = useState<IntakeDockPosition>(initialIntakeDockPosition);
   const [intakeDockDrag, setIntakeDockDrag] = useState<IntakeDockDragState | null>(null);
+  const [selectionDrag, setSelectionDrag] = useState<SelectionDragState | null>(null);
+  const [selectionIds, setSelectionIds] = useState<string[]>([]);
   const [activeLayer, setActiveLayer] = useState<LayerLabel>("沙盘");
   const [manualLayerView, setManualLayerView] = useState(false);
   const [topTool, setTopTool] = useState<TopTool>(null);
@@ -1883,6 +1985,14 @@ export function App() {
 
   const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const selectedNode = nodeMap.get(selectedNodeId) ?? nodeMap.get("invoice-main")!;
+  const selectionIdSet = useMemo(() => new Set(selectionIds), [selectionIds]);
+  const selectionNodes = useMemo(
+    () => selectionIds.map((id) => nodeMap.get(id)).filter((node): node is GraphNode => Boolean(node)),
+    [nodeMap, selectionIds],
+  );
+  const selectionSummary = useMemo(() => summarizeSelection(selectionNodes), [selectionNodes]);
+  const selectionBox = selectionDrag ? selectionBoxFromDrag(selectionDrag) : null;
+  const selectionActive = selectionIds.length > 0;
   const activeDataset = activeScope ? DATASETS[activeScope] : null;
   const activeLayerCount = nodes.filter((node) => nodeMatchesLayer(node, activeLayer)).length;
   const workflowMissingCount = workflowSteps.filter((step) => step.status === "missing").length;
@@ -1899,6 +2009,21 @@ export function App() {
       .map<Edge>((node) => ({ from: activeIndexAnchorId, to: node.id, active: true }));
     return [...BASE_EDGES, ...dynamicEdges, ...cloudEdges];
   }, [activeIndexAnchorId, dynamicEdges, nodes]);
+  const selectionExportText = useMemo(() => {
+    if (!selectionNodes.length) return "";
+    const ids = new Set(selectionNodes.map((node) => node.id));
+    return JSON.stringify(
+      {
+        name: "赛博office框选节点",
+        exportedAt: new Date().toISOString(),
+        summary: selectionSummary,
+        nodes: selectionNodes,
+        edges: edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to)),
+      },
+      null,
+      2,
+    );
+  }, [edges, selectionNodes, selectionSummary]);
   const projectSummaries = useMemo(() => buildProjectSummaries(nodes, edges), [edges, nodes]);
   const activeProjectSummary =
     projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
@@ -2019,6 +2144,89 @@ export function App() {
     void importFiles(Array.from(event.dataTransfer.files));
   };
 
+  const sandboxPoint = (event: PointerEvent<HTMLElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: event.clientX, y: event.clientY };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left + canvas.scrollLeft,
+      y: event.clientY - rect.top + canvas.scrollTop,
+    };
+  };
+
+  const handleSandboxPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest(".bubble,.intake-dock,.context-menu,button,input,textarea,select,a")) return;
+
+    const point = sandboxPoint(event);
+    setContextMenu(null);
+    setTopTool(null);
+    setSelectionIds([]);
+    setSelectionDrag({
+      pointerId: event.pointerId,
+      startX: point.x,
+      startY: point.y,
+      currentX: point.x,
+      currentY: point.y,
+    });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleSandboxPointerMove = (event: PointerEvent<HTMLElement>) => {
+    if (!selectionDrag || event.pointerId !== selectionDrag.pointerId) return;
+    const point = sandboxPoint(event);
+    setSelectionDrag((current) =>
+      current
+        ? {
+            ...current,
+            currentX: point.x,
+            currentY: point.y,
+          }
+        : current,
+    );
+  };
+
+  const completeSandboxSelection = (event: PointerEvent<HTMLElement>) => {
+    if (!selectionDrag || event.pointerId !== selectionDrag.pointerId) return;
+    const point = sandboxPoint(event);
+    const finalDrag = {
+      ...selectionDrag,
+      currentX: point.x,
+      currentY: point.y,
+    };
+    const box = selectionBoxFromDrag(finalDrag);
+    const directIds =
+      box.width < 12 || box.height < 12
+        ? []
+        : nodes.filter((node) => rectsIntersect(box, nodeSelectionBox(node))).map((node) => node.id);
+    const expandedIds = new Set(directIds);
+    directIds.forEach((id) => {
+      const node = nodeMap.get(id);
+      if (node?.kind === "project") {
+        collectProjectSelectionIds(node.id, nodes, edges).forEach((relatedId) => expandedIds.add(relatedId));
+      }
+    });
+    const ids = [...expandedIds];
+
+    if (ids.length) {
+      setSelectionIds(ids);
+      setSelectedNodeId(ids[0]);
+      setActiveScope(null);
+      setManualLayerView(false);
+      setLog(["框选汇总", `${ids.length}个节点`, "收入/成本/利润已计算", "可导出选区"]);
+    } else {
+      setSelectionIds([]);
+    }
+
+    try {
+      event.currentTarget.releasePointerCapture(selectionDrag.pointerId);
+    } catch {
+      // Pointer capture may already be released by the browser.
+    }
+    setSelectionDrag(null);
+  };
+
   const clearImported = () => {
     const imported = new Set(importedIds);
     setNodes((current) => current.filter((node) => !imported.has(node.id) && node.kind !== "cloud"));
@@ -2031,6 +2239,7 @@ export function App() {
     setActiveIndexAnchorId("invoice-main");
     setManualLayerView(false);
     setSelectedNodeId("invoice-main");
+    setSelectionIds([]);
     setLog(["线索：A项目", "线索：供应商甲", "线索：2026年5月", "线索：¥12,800"]);
   };
 
@@ -2052,6 +2261,7 @@ export function App() {
     setTopTool(null);
     setContextMenu(null);
     setActiveScope(null);
+    setSelectionIds([]);
 
     if (!normalizeSearchText(query)) {
       setSearchQuery("");
@@ -2121,8 +2331,10 @@ export function App() {
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>, node: GraphNode) => {
     if (event.button !== 0) return;
+    event.stopPropagation();
     setContextMenu(null);
     setSelectedNodeId(node.id);
+    setSelectionIds([]);
     setDragState({
       id: node.id,
       pointerId: event.pointerId,
@@ -2145,6 +2357,7 @@ export function App() {
 
   const handleIntakeDockPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    event.stopPropagation();
     if ((event.target as HTMLElement).closest("button,input")) return;
 
     const rect = event.currentTarget.getBoundingClientRect();
@@ -2239,6 +2452,7 @@ export function App() {
   const handleLayerSelect = (layer: LayerLabel) => {
     setContextMenu(null);
     setActiveLayer(layer);
+    setSelectionIds([]);
 
     if (layer === "沙盘") {
       setManualLayerView(false);
@@ -2279,6 +2493,7 @@ export function App() {
     const project = nodeMap.get(projectId);
     setContextMenu(null);
     setTopTool(null);
+    setSelectionIds([]);
     setActiveLayer("项目");
     setManualLayerView(true);
     setActiveScope(null);
@@ -2407,6 +2622,7 @@ export function App() {
       if (project) {
         focusProject(project.id);
         setTopTool("agent");
+        setSelectionIds(collectProjectSelectionIds(project.id, nodes, edges));
         reply = `已聚焦 ${project.title}，右侧可以查看收入线索、成本线索和下一步。`;
         nextPlan = {
           intent: "项目利润汇总",
@@ -2709,7 +2925,14 @@ export function App() {
           ))}
         </aside>
 
-        <section className="sandbox" ref={canvasRef}>
+        <section
+          className={`sandbox ${selectionDrag ? "selecting" : ""}`}
+          onPointerCancel={completeSandboxSelection}
+          onPointerDown={handleSandboxPointerDown}
+          onPointerMove={handleSandboxPointerMove}
+          onPointerUp={completeSandboxSelection}
+          ref={canvasRef}
+        >
           <div className="concept-hero" aria-label="cyber office">
             <h1>cyber office</h1>
             <p>自由线索串联所有文件</p>
@@ -2748,16 +2971,22 @@ export function App() {
 
           <div className="soft-selection" />
 
+          {selectionBox && <div className="selection-marquee" style={selectionBoxStyle(selectionBox)} />}
+
           {nodes.map((node) => (
             <GraphBubble
               dimmed={
-                searchActive
+                selectionActive
+                  ? !selectionIdSet.has(node.id)
+                  : searchActive
                   ? !searchMatchIds.has(node.id)
                   : activeLayer !== "沙盘" && !nodeMatchesLayer(node, activeLayer)
               }
               dragging={dragState?.id === node.id}
               emphasized={
-                searchActive
+                selectionActive
+                  ? selectionIdSet.has(node.id)
+                  : searchActive
                   ? searchMatchIds.has(node.id)
                   : activeLayer !== "沙盘" && nodeMatchesLayer(node, activeLayer)
               }
@@ -2769,6 +2998,7 @@ export function App() {
               onPointerUp={handlePointerUp}
               projectFocused={activeLayer === "项目" && node.kind === "project"}
               searchMatched={searchActive && searchMatchIds.has(node.id)}
+              selectionHit={selectionIdSet.has(node.id)}
               selected={selectedNodeId === node.id}
             />
           ))}
@@ -2800,6 +3030,15 @@ export function App() {
                   "右键发票文件，选择同项目、本月、同供应商或缺付款凭证索引。"}
             </p>
           </section>
+
+          {selectionActive && (
+            <SelectionSummaryPanel
+              exportText={selectionExportText}
+              nodes={selectionNodes}
+              onClear={() => setSelectionIds([])}
+              summary={selectionSummary}
+            />
+          )}
 
           {(activeLayer === "项目" || selectedNode.kind === "project") && (
             <ProjectSummaryPanel
@@ -3221,6 +3460,56 @@ function TopToolPanel({
   );
 }
 
+function SelectionSummaryPanel({
+  exportText,
+  nodes,
+  onClear,
+  summary,
+}: {
+  exportText: string;
+  nodes: GraphNode[];
+  onClear: () => void;
+  summary: SelectionSummary;
+}) {
+  const exportHref = exportText
+    ? `data:application/json;charset=utf-8,${encodeURIComponent(exportText)}`
+    : "";
+
+  return (
+    <section className="panel selection-panel">
+      <div className="panel-title">
+        <CircleDollarSign size={17} />
+        <h2>框选汇总</h2>
+      </div>
+      <div className="selection-rollup">
+        <span>{summary.count}个节点</span>
+        <span>{summary.projectCount}个项目</span>
+        <span>{summary.gapCount}项待补齐</span>
+      </div>
+      <Metric label="收入线索" value={formatAmount(summary.incomeAmount) || "无金额"} />
+      <Metric label="成本线索" value={formatAmount(summary.costAmount) || "无金额"} />
+      <Metric label="项目金额" value={formatAmount(summary.projectAmount) || "无金额"} />
+      <Metric label="预计利润" value={formatAmount(summary.profitAmount) || "无金额"} />
+      <div className="selection-node-list">
+        {nodes.slice(0, 5).map((node) => (
+          <span key={node.id}>
+            <strong>{node.title}</strong>
+            <small>{kindLabel(node.kind)}</small>
+          </span>
+        ))}
+      </div>
+      <div className="selection-actions">
+        <a download="cyber-office-selection.json" href={exportHref}>
+          导出选区
+        </a>
+        <button onClick={onClear} type="button">
+          清空框选
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function WorkflowPanel({
   editing,
   exportText,
@@ -3442,6 +3731,7 @@ function GraphBubble({
   onPointerUp,
   projectFocused,
   searchMatched,
+  selectionHit,
   selected,
 }: {
   dimmed: boolean;
@@ -3454,6 +3744,7 @@ function GraphBubble({
   onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
   projectFocused: boolean;
   searchMatched: boolean;
+  selectionHit: boolean;
   selected: boolean;
 }) {
   const motionStyle = bubbleMotionStyle(node.id);
@@ -3464,6 +3755,8 @@ function GraphBubble({
         dragging ? "dragging" : ""
       } ${projectFocused ? "project-focus" : ""} ${emphasized ? "layer-match" : ""} ${
         searchMatched ? "search-match" : ""
+      } ${
+        selectionHit ? "selection-hit" : ""
       } ${
         dimmed ? "dimmed" : ""
       }`}

@@ -692,6 +692,10 @@ body::before {
     linear-gradient(90deg, transparent, rgba(90, 155, 123, 0.045));
 }
 
+.sandbox.selecting {
+  cursor: crosshair;
+}
+
 .sandbox::before {
   content: "";
   position: absolute;
@@ -805,6 +809,16 @@ body::before {
     rgba(255, 254, 249, 0.16);
   pointer-events: none;
   z-index: 1;
+}
+
+.selection-marquee {
+  position: absolute;
+  z-index: 25;
+  border: 1.5px dashed rgba(49, 95, 129, 0.58);
+  border-radius: 10px;
+  background: rgba(79, 126, 168, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 254, 249, 0.55);
+  pointer-events: none;
 }
 
 .intake-dock {
@@ -1005,6 +1019,12 @@ body::before {
 .bubble.search-match {
   border-style: solid;
   box-shadow: 0 15px 34px rgba(79, 126, 168, 0.16);
+}
+
+.bubble.selection-hit {
+  border-style: solid;
+  box-shadow: 0 16px 38px rgba(49, 95, 129, 0.18);
+  scale: 1.018;
 }
 
 .bubble.project-focus {
@@ -1408,6 +1428,76 @@ body::before {
   border-radius: 999px;
   background: rgba(79, 126, 168, 0.07);
   color: #315f81;
+  cursor: pointer;
+}
+
+.selection-panel {
+  border-color: rgba(90, 155, 123, 0.2);
+  background: rgba(255, 254, 249, 0.74);
+}
+
+.selection-rollup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.selection-rollup span {
+  min-height: 23px;
+  padding: 5px 8px;
+  border: 1px solid rgba(90, 155, 123, 0.18);
+  border-radius: 999px;
+  background: rgba(90, 155, 123, 0.07);
+  color: #4d7d65;
+  font-size: 11px;
+}
+
+.selection-node-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.selection-node-list span {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  color: #625c53;
+  font-size: 11px;
+}
+
+.selection-node-list strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-node-list small {
+  color: var(--muted);
+}
+
+.selection-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 11px;
+}
+
+.selection-actions a,
+.selection-actions button {
+  min-height: 31px;
+  border: 1px solid rgba(79, 126, 168, 0.2);
+  border-radius: 8px;
+  background: rgba(79, 126, 168, 0.075);
+  color: #315f81;
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: 11px;
+  text-decoration: none;
   cursor: pointer;
 }
 
