@@ -609,6 +609,7 @@ body::before {
 }
 
 .workspace {
+  position: relative;
   min-height: 0;
   min-width: 0;
   display: grid;
@@ -815,7 +816,7 @@ body::before {
   position: absolute;
   left: 316px;
   top: 92px;
-  z-index: 34;
+  z-index: 44;
   width: min(760px, calc(100% - 344px));
   min-width: 560px;
   padding: 12px;
