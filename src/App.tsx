@@ -2,7 +2,9 @@ import {
   Bot,
   BrainCircuit,
   BriefcaseBusiness,
+  Building2,
   CircleDollarSign,
+  ClipboardList,
   FileCheck2,
   FileSpreadsheet,
   FileText,
@@ -21,6 +23,8 @@ import {
   Sparkles,
   Upload,
   WandSparkles,
+  WalletCards,
+  Wrench,
 } from "lucide-react";
 import { PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
@@ -39,6 +43,10 @@ type NodeKind =
   | "approval"
   | "photo"
   | "activity"
+  | "client"
+  | "bill"
+  | "repair"
+  | "task"
   | "missing"
   | "split";
 
@@ -180,7 +188,7 @@ type PurchaseLine = {
   amount: number;
 };
 
-type LayerLabel = "沙盘" | "项目" | "收入" | "成本" | "发票" | "缺口" | "索引云";
+type LayerLabel = "沙盘" | "任务" | "项目" | "甲方" | "账单" | "收入" | "成本" | "发票" | "缺口" | "索引云";
 type TopTool = "model" | "agent" | "graph" | null;
 type AIModelMode = "local" | "cloud";
 type AIModelFilePolicy = "local-first" | "metadata-only" | "manual-review";
@@ -231,6 +239,54 @@ type ProjectSummary = {
   profitAmount: number;
   gapCount: number;
   nextAction: string;
+};
+
+type KanbanStatus = "todo" | "doing" | "waiting" | "done";
+type TaskPriority = "high" | "medium" | "low";
+type BusinessType = "采购" | "维修";
+
+type ClientUnit = {
+  id: string;
+  name: string;
+  shortName: string;
+  contact: string;
+  businessTypes: BusinessType[];
+  projectIds: string[];
+};
+
+type BillRecord = {
+  id: string;
+  title: string;
+  unitId: string;
+  projectId: string;
+  nodeId: string;
+  businessType: BusinessType;
+  amount: number;
+  paidAmount: number;
+  dueDate: string;
+  status: "待开票" | "待回款" | "部分回款" | "已结清" | "待确认";
+};
+
+type WorkTask = {
+  id: string;
+  title: string;
+  status: KanbanStatus;
+  priority: TaskPriority;
+  due: string;
+  projectId: string;
+  unitId: string;
+  billId: string;
+  source: string;
+  amountImpact: number;
+};
+
+type UnitBillSummary = {
+  unit: ClientUnit;
+  bills: BillRecord[];
+  taskCount: number;
+  totalAmount: number;
+  paidAmount: number;
+  pendingAmount: number;
 };
 
 type SpeechRecognitionAlternativeLike = {
@@ -371,6 +427,69 @@ const INITIAL_NODES: GraphNode[] = [
     width: 140,
     height: 66,
   },
+  {
+    id: "client-xinghe",
+    kind: "client",
+    title: "甲方单位·星河商业",
+    subtitle: "采购 / 维修往来",
+    status: "甲方",
+    statusTone: "ok",
+    x: 748,
+    y: 96,
+    width: 168,
+    height: 68,
+  },
+  {
+    id: "bill-a-procure",
+    kind: "bill",
+    title: "A项目采购账单",
+    subtitle: "星河商业 · 采购",
+    amount: 246800,
+    status: "待开票",
+    statusTone: "warn",
+    x: 764,
+    y: 304,
+    width: 164,
+    height: 68,
+  },
+  {
+    id: "bill-b-repair",
+    kind: "repair",
+    title: "B项目维修账单",
+    subtitle: "星河商业 · 维修",
+    amount: 18600,
+    status: "待确认",
+    statusTone: "warn",
+    x: 732,
+    y: 512,
+    width: 160,
+    height: 66,
+  },
+  {
+    id: "bill-a-client-invoice",
+    kind: "bill",
+    title: "A项目我方开票",
+    subtitle: "北辰物业 · 甲方应收",
+    amount: 12800,
+    status: "待回款",
+    statusTone: "warn",
+    x: 608,
+    y: 600,
+    width: 156,
+    height: 64,
+  },
+  {
+    id: "task-contract-a",
+    kind: "task",
+    title: "任务：补党委审批",
+    subtitle: "资金审批后置",
+    status: "进行中",
+    statusTone: "muted",
+    x: 314,
+    y: 552,
+    width: 168,
+    height: 64,
+  },
 ];
 
 function isCompactViewport() {
@@ -387,6 +506,11 @@ function initialNodesForViewport() {
     "invoice-main": { x: 116, y: 380, width: 164, height: 66 },
     "payment-a": { x: 204, y: 316, width: 104, height: 58 },
     "delivery-a": { x: 188, y: 532, width: 104, height: 58 },
+    "client-xinghe": { x: 186, y: 116, width: 132, height: 60 },
+    "bill-a-procure": { x: 198, y: 620, width: 126, height: 60 },
+    "bill-b-repair": { x: 48, y: 604, width: 122, height: 58 },
+    "bill-a-client-invoice": { x: 190, y: 690, width: 126, height: 58 },
+    "task-contract-a": { x: 48, y: 666, width: 132, height: 58 },
   };
 
   return INITIAL_NODES.map((node) => ({
@@ -405,6 +529,15 @@ const BASE_EDGES: Edge[] = [
   { from: "invoice-main", to: "payment-a" },
   { from: "invoice-main", to: "delivery-a" },
   { from: "project-b", to: "delivery-a" },
+  { from: "client-xinghe", to: "project-a" },
+  { from: "client-xinghe", to: "project-b" },
+  { from: "project-a", to: "bill-a-procure" },
+  { from: "project-b", to: "bill-b-repair" },
+  { from: "bill-a-procure", to: "invoice-main" },
+  { from: "project-a", to: "bill-a-client-invoice" },
+  { from: "bill-a-client-invoice", to: "payment-a" },
+  { from: "task-contract-a", to: "project-a" },
+  { from: "task-contract-a", to: "bill-a-procure" },
 ];
 
 const DATASETS: Record<IndexScope, CloudDataset> = {
@@ -459,9 +592,140 @@ const DATASETS: Record<IndexScope, CloudDataset> = {
   },
 };
 
+const KANBAN_COLUMNS: Array<{ status: KanbanStatus; title: string; hint: string }> = [
+  { status: "todo", title: "待办", hint: "今天要处理的线索" },
+  { status: "doing", title: "进行中", hint: "正在补文件 / 对接" },
+  { status: "waiting", title: "等甲方", hint: "等待确认或回款" },
+  { status: "done", title: "已完成", hint: "已闭环归档" },
+];
+
+const CLIENT_UNITS: ClientUnit[] = [
+  {
+    id: "unit-xinghe",
+    name: "星河商业管理有限公司",
+    shortName: "星河商业",
+    contact: "王经理",
+    businessTypes: ["采购", "维修"],
+    projectIds: ["project-a", "project-b"],
+  },
+  {
+    id: "unit-beichen",
+    name: "北辰物业服务中心",
+    shortName: "北辰物业",
+    contact: "刘主管",
+    businessTypes: ["维修"],
+    projectIds: ["project-b"],
+  },
+];
+
+const BILL_RECORDS: BillRecord[] = [
+  {
+    id: "bill-a-procure",
+    title: "A项目采购账单",
+    unitId: "unit-xinghe",
+    projectId: "project-a",
+    nodeId: "bill-a-procure",
+    businessType: "采购",
+    amount: 246800,
+    paidAmount: 128000,
+    dueDate: "2026-05-28",
+    status: "部分回款",
+  },
+  {
+    id: "bill-b-repair",
+    title: "B项目维修账单",
+    unitId: "unit-xinghe",
+    projectId: "project-b",
+    nodeId: "bill-b-repair",
+    businessType: "维修",
+    amount: 18600,
+    paidAmount: 0,
+    dueDate: "2026-05-30",
+    status: "待确认",
+  },
+  {
+    id: "bill-a-invoice",
+    title: "A项目我方开票账单",
+    unitId: "unit-beichen",
+    projectId: "project-a",
+    nodeId: "bill-a-client-invoice",
+    businessType: "采购",
+    amount: 12800,
+    paidAmount: 8000,
+    dueDate: "2026-05-24",
+    status: "待回款",
+  },
+];
+
+const INITIAL_TASKS: WorkTask[] = [
+  {
+    id: "task-contract-a",
+    title: "补齐上级党委审批记录",
+    status: "doing",
+    priority: "high",
+    due: "今日",
+    projectId: "project-a",
+    unitId: "unit-xinghe",
+    billId: "bill-a-procure",
+    source: "资金审批前置",
+    amountImpact: 246800,
+  },
+  {
+    id: "task-invoice-a",
+    title: "核对供应商发票与付款凭证",
+    status: "todo",
+    priority: "medium",
+    due: "5月24日",
+    projectId: "project-a",
+    unitId: "unit-beichen",
+    billId: "bill-a-invoice",
+    source: "供应商成本链",
+    amountImpact: 12800,
+  },
+  {
+    id: "task-repair-b",
+    title: "催甲方签收销货清单",
+    status: "waiting",
+    priority: "high",
+    due: "5月30日",
+    projectId: "project-b",
+    unitId: "unit-xinghe",
+    billId: "bill-b-repair",
+    source: "甲方交付后置",
+    amountImpact: 18600,
+  },
+  {
+    id: "task-split-purchase",
+    title: "把采购记录拆到对应项目",
+    status: "todo",
+    priority: "medium",
+    due: "本周",
+    projectId: "project-a",
+    unitId: "unit-xinghe",
+    billId: "bill-a-procure",
+    source: "采购成本拆分",
+    amountImpact: 56000,
+  },
+  {
+    id: "task-archive-photo",
+    title: "归档交付照片与销货清单",
+    status: "done",
+    priority: "low",
+    due: "已完成",
+    projectId: "project-b",
+    unitId: "unit-xinghe",
+    billId: "bill-b-repair",
+    source: "项目照片",
+    amountImpact: 0,
+  },
+];
+
 const layers: Array<{ label: LayerLabel; icon: typeof Network }> = [
   { label: "沙盘", icon: Network },
+  { label: "任务", icon: ClipboardList },
   { label: "项目", icon: BriefcaseBusiness },
+  { label: "甲方", icon: Building2 },
+  { label: "账单", icon: WalletCards },
   { label: "收入", icon: CircleDollarSign },
   { label: "成本", icon: Layers3 },
   { label: "发票", icon: FileText },
@@ -493,74 +757,81 @@ const WORKFLOW_STATUSES: WorkflowStatus[] = ["done", "active", "missing", "next"
 
 const DEFAULT_WORKFLOW_STEPS: WorkflowStep[] = [
   {
-    id: "wf-quote",
-    title: "报价单",
-    owner: "业务",
-    status: "missing",
-    fileHint: "报价单 / 报价确认截图",
-  },
-  {
-    id: "wf-contract",
-    title: "合同 / PO",
-    owner: "业务",
-    status: "missing",
-    fileHint: "合同、客户PO、盖章扫描件",
-  },
-  {
-    id: "wf-order",
-    title: "客户订单",
+    id: "wf-client-order",
+    title: "甲方需求订单",
     owner: "业务",
     status: "done",
-    fileHint: "订单 / 需求确认 / 客户邮件",
+    fileHint: "甲方需求单、订单、客户邮件或微信确认",
+  },
+  {
+    id: "wf-fund-approval",
+    title: "资金审批表",
+    owner: "经办",
+    status: "active",
+    fileHint: "资金审批表、预算说明、采购申请",
+  },
+  {
+    id: "wf-party-approval",
+    title: "上级党委审批",
+    owner: "党委 / 上级",
+    status: "missing",
+    fileHint: "党委审批意见、会议纪要、审批流截图",
   },
   {
     id: "wf-purchase",
-    title: "采购记录",
+    title: "采购",
     owner: "采购",
-    status: "active",
-    fileHint: "Excel采购记录 / 多项目拆分明细",
+    status: "next",
+    fileHint: "采购记录、询价记录、供应商确认",
   },
   {
-    id: "wf-approval",
-    title: "资金审批表",
+    id: "wf-supplier-invoice",
+    title: "供应商开发票",
+    owner: "供应商",
+    status: "next",
+    fileHint: "供应商发票、税票、开票信息",
+  },
+  {
+    id: "wf-supplier-payment",
+    title: "支付供应商",
     owner: "财务",
-    status: "missing",
-    fileHint: "付款申请、资金审批、OA截图",
+    status: "next",
+    fileHint: "付款申请、付款回单、银行流水",
   },
   {
-    id: "wf-delivery",
-    title: "供货 / 送货单",
+    id: "wf-pickup",
+    title: "提货",
+    owner: "采购 / 项目",
+    status: "next",
+    fileHint: "提货单、供货单、物流单、入库记录",
+  },
+  {
+    id: "wf-client-delivery",
+    title: "给甲方交付",
     owner: "项目",
-    status: "active",
-    fileHint: "供货单、送货单、活动执行单",
+    status: "next",
+    fileHint: "送货单、交付单、现场照片、执行单",
   },
   {
-    id: "wf-photo",
-    title: "项目照片",
-    owner: "项目",
+    id: "wf-sales-list",
+    title: "甲方签收销货清单",
+    owner: "甲方",
     status: "missing",
-    fileHint: "现场照片、安装照片、活动照片",
+    fileHint: "销货清单、签收单、验收确认",
   },
   {
-    id: "wf-acceptance",
-    title: "验收确认",
-    owner: "项目",
-    status: "missing",
-    fileHint: "验收单、客户确认、交付记录",
-  },
-  {
-    id: "wf-invoice",
-    title: "发票归档",
+    id: "wf-our-invoice",
+    title: "我方开发票",
     owner: "财务",
-    status: "active",
-    fileHint: "PDF发票 / 电子发票",
+    status: "next",
+    fileHint: "我方向甲方开具的发票",
   },
   {
-    id: "wf-payment",
-    title: "付款凭证",
-    owner: "财务",
-    status: "missing",
-    fileHint: "付款回单 / 银行流水",
+    id: "wf-client-payment",
+    title: "甲方支付",
+    owner: "甲方 / 财务",
+    status: "next",
+    fileHint: "甲方付款凭证、银行流水、回款记录",
   },
   {
     id: "wf-profit",
@@ -717,6 +988,10 @@ function addGeneratedWorkflowStep(
   });
 }
 
+function buildDefaultBusinessWorkflow() {
+  return cloneWorkflowSteps(DEFAULT_WORKFLOW_STEPS);
+}
+
 function buildWorkflowFromContext(intakeResult: IntakeResult | null, selectedNode: GraphNode) {
   const steps = cloneWorkflowSteps();
   const markByKind: Partial<Record<NodeKind, string[]>> = {
@@ -729,7 +1004,7 @@ function buildWorkflowFromContext(intakeResult: IntakeResult | null, selectedNod
     activity: ["供货", "送货"],
     photo: ["项目照片"],
     invoice: ["发票归档"],
-    payment: ["付款凭证"],
+    payment: ["支付供应商", "甲方支付"],
   };
   const matches = markByKind[selectedNode.kind] ?? [];
 
@@ -763,6 +1038,30 @@ function buildWorkflowFromContext(intakeResult: IntakeResult | null, selectedNod
       "当前节点",
       selectedNode.subtitle || formatAmount(selectedNode.amount) || "沙盘节点",
     );
+  }
+
+  if (selectedNode.kind === "invoice" && selectedNode.title.includes("供应商")) {
+    generated.forEach((step) => {
+      if (["供应商开发票", "支付供应商"].some((title) => step.title.includes(title))) {
+        step.status = step.title.includes("供应商开发票") ? "done" : "active";
+      }
+    });
+  }
+
+  if (selectedNode.kind === "bill" || selectedNode.kind === "repair") {
+    generated.forEach((step) => {
+      if (["甲方签收销货清单", "我方开发票", "甲方支付"].some((title) => step.title.includes(title))) {
+        step.status = selectedNode.title.includes("开票")
+          ? step.title.includes("我方开发票")
+            ? "done"
+            : step.title.includes("甲方支付")
+              ? "active"
+              : "done"
+          : step.title.includes("甲方签收")
+            ? "active"
+            : "next";
+      }
+    });
   }
 
   return generated;
@@ -1159,16 +1458,16 @@ function createIntakeResult(kind: IntakeKind, fileName: string, token: number): 
     return {
       title: "资金审批表已接入",
       source: fileName,
-      summary: "识别到付款/资金审批，倒推合同订单，并生成付款凭证后置缺口。",
-      clues: ["A项目", "资金审批", formatAmount(amount), "倒推：合同 / 付款"],
-      gaps: ["对应合同或订单未匹配", "付款凭证未归档"],
-      next: ["索引对应发票", "生成付款凭证缺口", "回写项目成本"],
+      summary: "识别到资金审批，前置为甲方需求订单，后置为上级党委审批、采购和供应商发票。",
+      clues: ["A项目", "资金审批", formatAmount(amount), "后置：党委审批 / 采购"],
+      gaps: ["上级党委审批记录未归档", "甲方需求订单需匹配"],
+      next: ["补齐党委审批", "生成采购任务", "等待供应商发票"],
       selectedId: approvalId,
       nodes: [
         {
           id: contractId,
           kind: "missing",
-          title: "合同 / 订单",
+          title: "甲方需求订单",
           subtitle: "审批前置",
           status: "待匹配",
           statusTone: "warn",
@@ -1193,7 +1492,7 @@ function createIntakeResult(kind: IntakeKind, fileName: string, token: number): 
         {
           id: paymentId,
           kind: "missing",
-          title: "付款凭证",
+          title: "党委审批",
           subtitle: "审批后置",
           status: "待补齐",
           statusTone: "warn",
@@ -1486,19 +1785,19 @@ function createIntakeResult(kind: IntakeKind, fileName: string, token: number): 
   const orderGapId = `missing-order-${suffix}`;
   const paymentGapId = `missing-payment-${suffix}`;
   return {
-    title: "发票已倒推流程",
+    title: "供应商发票已倒推流程",
     source: fileName,
-    summary: "从发票金额和供应商线索倒推订单、验收与付款申请缺口。",
-    clues: ["供应商甲", "A项目候选", formatAmount(amount), "倒推：订单 / 验收 / 付款"],
-    gaps: ["对应订单未归档", "付款申请未发起"],
-    next: ["索引同供应商发票", "补齐订单", "生成付款申请"],
+    summary: "从供应商发票倒推采购、党委审批和资金审批，再生成支付供应商的后置任务。",
+    clues: ["供应商甲", "A项目候选", formatAmount(amount), "倒推：采购 / 审批 / 支付"],
+    gaps: ["采购记录未匹配", "上级党委审批未归档"],
+    next: ["索引同供应商发票", "补齐采购记录", "生成支付供应商任务"],
     selectedId: invoiceId,
     nodes: [
       {
         id: orderGapId,
         kind: "missing",
-        title: "对应订单",
-        subtitle: "发票前置",
+        title: "采购记录",
+        subtitle: "供应商发票前置",
         status: "待补齐",
         statusTone: "warn",
         x: layouts.a.x,
@@ -1522,8 +1821,8 @@ function createIntakeResult(kind: IntakeKind, fileName: string, token: number): 
       {
         id: paymentGapId,
         kind: "missing",
-        title: "付款申请",
-        subtitle: "发票后置",
+        title: "支付供应商",
+        subtitle: "供应商发票后置",
         status: "待生成",
         statusTone: "warn",
         x: layouts.b.x,
@@ -1646,9 +1945,14 @@ function edgePath(from: GraphNode, to: GraphNode) {
 
 function nodeMatchesLayer(node: GraphNode, layer: LayerLabel) {
   if (layer === "沙盘") return true;
+  if (layer === "任务") return node.kind === "task";
   if (layer === "项目") return node.kind === "project";
+  if (layer === "甲方") {
+    return node.kind === "client" || node.title.includes("甲方") || Boolean(node.subtitle?.includes("甲方"));
+  }
+  if (layer === "账单") return ["bill", "repair", "invoice", "payment"].includes(node.kind);
   if (layer === "收入") {
-    return ["project", "quote", "contract", "order", "invoice", "payment"].includes(node.kind);
+    return ["project", "quote", "contract", "order", "invoice", "payment", "bill", "repair"].includes(node.kind);
   }
   if (layer === "成本") {
     return ["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(node.kind);
@@ -1662,6 +1966,9 @@ function layerForNodeKind(kind: NodeKind): LayerLabel {
   if (kind === "project") return "项目";
   if (kind === "invoice") return "发票";
   if (kind === "cloud") return "索引云";
+  if (kind === "task") return "任务";
+  if (kind === "client") return "甲方";
+  if (kind === "bill" || kind === "repair") return "账单";
   if (["quote", "contract", "order", "payment"].includes(kind)) return "收入";
   if (["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(kind)) {
     return "成本";
@@ -1671,6 +1978,9 @@ function layerForNodeKind(kind: NodeKind): LayerLabel {
 }
 
 function layerFallbackNode(nodes: GraphNode[], layer: LayerLabel) {
+  if (layer === "任务") return nodes.find((node) => node.kind === "task")?.id ?? "task-contract-a";
+  if (layer === "甲方") return nodes.find((node) => node.kind === "client")?.id ?? "client-xinghe";
+  if (layer === "账单") return nodes.find((node) => node.kind === "bill" || node.kind === "repair")?.id ?? "bill-a-procure";
   if (layer === "项目") {
     return [...nodes]
       .filter((node) => node.kind === "project")
@@ -1714,10 +2024,12 @@ function nodeSelectionBox(node: GraphNode): SelectionBox {
 
 function summarizeSelection(nodes: GraphNode[]): SelectionSummary {
   const incomeAmount = nodes
-    .filter((node) => ["quote", "contract", "order", "invoice", "payment"].includes(node.kind))
+    .filter((node) => ["quote", "contract", "order", "invoice", "payment", "bill", "repair"].includes(node.kind))
     .reduce((sum, node) => sum + (node.amount ?? 0), 0);
   const costAmount = nodes
-    .filter((node) => ["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(node.kind))
+    .filter((node) =>
+      ["purchase", "approval", "delivery", "activity", "photo", "split", "supplier"].includes(node.kind),
+    )
     .reduce((sum, node) => sum + (node.amount ?? 0), 0);
 
   return {
@@ -1762,7 +2074,7 @@ function normalizeSearchText(value: string) {
 function searchAliasesForNode(node: GraphNode) {
   const aliases: Partial<Record<NodeKind, string>> = {
     project: "项目 沙盘 金额 利润 成本 收入 框选 汇总",
-    invoice: "发票 pdf 上下文 索引 同项目发票 本月发票 供应商 倒推订单 付款凭证",
+    invoice: "发票 pdf 上下文 索引 同项目发票 本月发票 供应商 倒推采购 审批 支付供应商",
     supplier: "供应商 供货 采购 亚克力 展架 多项目拆分",
     payment: "付款 回款 凭证 资金 支付",
     delivery: "供货单 送货 验收 物流",
@@ -1774,6 +2086,10 @@ function searchAliasesForNode(node: GraphNode) {
     approval: "资金审批 审批表 付款 前置流程",
     photo: "项目照片 验收 现场 图片 jpg png",
     activity: "送活动 送货活动 执行 活动",
+    client: "甲方 客户 单位 业务 采购 维修 往来 对接",
+    bill: "账单 应收 开票 回款 采购 甲方 项目",
+    repair: "维修 维修账单 甲方 确认 应收",
+    task: "任务 看板 待办 进行中 等甲方 已完成 工作项",
     missing: "缺口 待补齐 前置流程 缺文件",
     split: "项目拆分 多项目 采购拆分 分摊",
   };
@@ -1918,7 +2234,7 @@ function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummar
 
       const relatedNodes = nodes.filter((node) => relatedIds.has(node.id));
       const invoiceAmount = relatedNodes
-        .filter((node) => ["invoice", "order", "contract", "quote", "payment"].includes(node.kind))
+        .filter((node) => ["invoice", "order", "contract", "quote", "payment", "bill", "repair"].includes(node.kind))
         .reduce((sum, node) => sum + (node.amount ?? 0), 0);
       const costAmount = relatedNodes
         .filter((node) => ["purchase", "approval", "delivery", "activity", "photo", "split"].includes(node.kind))
@@ -1942,6 +2258,45 @@ function buildProjectSummaries(nodes: GraphNode[], edges: Edge[]): ProjectSummar
     });
 }
 
+function buildUnitBillSummaries(
+  units: ClientUnit[],
+  bills: BillRecord[],
+  tasks: WorkTask[],
+): UnitBillSummary[] {
+  return units.map((unit) => {
+    const unitBills = bills.filter((bill) => bill.unitId === unit.id);
+    const totalAmount = unitBills.reduce((sum, bill) => sum + bill.amount, 0);
+    const paidAmount = unitBills.reduce((sum, bill) => sum + bill.paidAmount, 0);
+    return {
+      unit,
+      bills: unitBills,
+      taskCount: tasks.filter((task) => task.unitId === unit.id && task.status !== "done").length,
+      totalAmount,
+      paidAmount,
+      pendingAmount: totalAmount - paidAmount,
+    };
+  });
+}
+
+function findBillNodeId(bill: BillRecord) {
+  return bill.nodeId || bill.id;
+}
+
+function taskPriorityLabel(priority: TaskPriority) {
+  const labels: Record<TaskPriority, string> = {
+    high: "高",
+    medium: "中",
+    low: "低",
+  };
+  return labels[priority];
+}
+
+function billStatusTone(status: BillRecord["status"]): StatusTone {
+  if (status === "已结清") return "ok";
+  if (status === "待确认" || status === "待开票") return "warn";
+  return "muted";
+}
+
 export function App() {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1953,6 +2308,7 @@ export function App() {
   const [dynamicEdges, setDynamicEdges] = useState<Edge[]>([]);
   const [importedIds, setImportedIds] = useState<string[]>([]);
   const [intakeResult, setIntakeResult] = useState<IntakeResult | null>(null);
+  const [tasks, setTasks] = useState<WorkTask[]>(INITIAL_TASKS);
   const [workflowSteps, setWorkflowSteps] = useState<WorkflowStep[]>(() => cloneWorkflowSteps());
   const [workflowEditing, setWorkflowEditing] = useState(false);
   const [workflowExportText, setWorkflowExportText] = useState("");
@@ -2025,6 +2381,16 @@ export function App() {
     );
   }, [edges, selectionNodes, selectionSummary]);
   const projectSummaries = useMemo(() => buildProjectSummaries(nodes, edges), [edges, nodes]);
+  const unitBillSummaries = useMemo(
+    () => buildUnitBillSummaries(CLIENT_UNITS, BILL_RECORDS, tasks),
+    [tasks],
+  );
+  const activeUnitSummary =
+    unitBillSummaries.find((summary) =>
+      summary.bills.some((bill) => findBillNodeId(bill) === selectedNodeId || bill.id === selectedNodeId),
+    ) ??
+    unitBillSummaries.find((summary) => selectedNode.title.includes(summary.unit.shortName)) ??
+    unitBillSummaries[0];
   const activeProjectSummary =
     projectSummaries.find((summary) => summary.id === selectedNodeId) ?? projectSummaries[0];
   const commandHint =
@@ -2038,6 +2404,12 @@ export function App() {
             ? `${activeDataset.title} · 金额越大显示越大`
             : activeLayer === "项目" && activeProjectSummary
               ? `项目视图 · ${activeProjectSummary.title} · ${activeProjectSummary.relatedCount}条线索 / ${activeProjectSummary.gapCount}项待补齐`
+              : activeLayer === "任务"
+                ? `个人任务看板 · ${tasks.filter((task) => task.status !== "done").length}项未完成`
+                : activeLayer === "甲方" && activeUnitSummary
+                  ? `甲方单位 · ${activeUnitSummary.unit.shortName} · 待收 ${formatAmount(activeUnitSummary.pendingAmount)}`
+                  : activeLayer === "账单" && activeUnitSummary
+                    ? `账单视图 · 采购/维修应收 · ${activeUnitSummary.bills.length}张账单`
               : manualLayerView
                 ? `${activeLayer}视图 · ${activeLayerCount}个节点已高亮`
                 : intakeResult
@@ -2157,7 +2529,7 @@ export function App() {
   const handleSandboxPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest(".bubble,.intake-dock,.context-menu,button,input,textarea,select,a")) return;
+    if (target.closest(".bubble,.intake-dock,.context-menu,.task-board,button,input,textarea,select,a")) return;
 
     const point = sandboxPoint(event);
     setContextMenu(null);
@@ -2480,7 +2852,10 @@ export function App() {
     setActiveIndexAnchorId("invoice-main");
 
     const layerLogs: Record<Exclude<LayerLabel, "沙盘" | "索引云">, string[]> = {
+      任务: ["视图：个人任务", "卡片可拖到不同状态", "项目/甲方/账单已关联", "不是普通列表"],
       项目: ["视图：项目", "按项目金额聚焦", "框选可汇总", "线索继续展开"],
+      甲方: ["视图：甲方单位", "客户收入侧", "采购 / 维修业务对接", "供应商独立在成本侧"],
+      账单: ["视图：账单", "按甲方汇总应收", "采购 / 维修分业务", "对接项目任务"],
       收入: ["视图：收入", "项目金额高亮", "订单 / 发票 / 回款", "后续支持框选汇总"],
       成本: ["视图：成本", "采购 / 供货 / 拆分", "项目成本线索", "可导入Excel"],
       发票: ["视图：发票", "右键可索引", "可倒推订单", "可生成付款缺口"],
@@ -2504,6 +2879,73 @@ export function App() {
       project?.title ?? "项目节点",
       "项目节点已突出",
       "右侧汇总已更新",
+    ]);
+  };
+
+  const focusUnit = (unitId: string) => {
+    const unit = CLIENT_UNITS.find((item) => item.id === unitId);
+    const unitNode = nodes.find((node) => node.kind === "client" && (!unit || node.title.includes(unit.shortName)));
+    setContextMenu(null);
+    setTopTool(null);
+    setSelectionIds([]);
+    setActiveLayer("甲方");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setSelectedNodeId(unitNode?.id ?? "client-xinghe");
+    setLog([
+      "视图：甲方单位",
+      unit?.shortName ?? "甲方",
+      "客户收入侧已区分",
+      "供应商仍归成本侧",
+    ]);
+  };
+
+  const focusBill = (billId: string) => {
+    const bill = BILL_RECORDS.find((item) => item.id === billId);
+    setContextMenu(null);
+    setTopTool(null);
+    setSelectionIds([]);
+    setActiveLayer("账单");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setSelectedNodeId(bill ? findBillNodeId(bill) : "bill-a-procure");
+    setLog([
+      "视图：账单",
+      bill?.title ?? "账单节点",
+      bill ? `${bill.businessType} · ${bill.status}` : "采购 / 维修",
+      bill ? `待收 ${formatAmount(bill.amount - bill.paidAmount)}` : "应收待核对",
+    ]);
+  };
+
+  const focusTask = (task: WorkTask) => {
+    setContextMenu(null);
+    setTopTool(null);
+    setActiveLayer("任务");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setSelectionIds([task.projectId, task.billId, task.id].filter((id) => nodeMap.has(id)));
+    setSelectedNodeId(nodeMap.has(task.id) ? task.id : findBillNodeId(BILL_RECORDS.find((bill) => bill.id === task.billId) ?? BILL_RECORDS[0]));
+    setLog([
+      "任务看板",
+      task.title,
+      `甲方：${CLIENT_UNITS.find((unit) => unit.id === task.unitId)?.shortName ?? "未识别"}`,
+      `影响金额 ${formatAmount(task.amountImpact) || "无金额"}`,
+    ]);
+  };
+
+  const updateTaskStatus = (taskId: string, status: KanbanStatus) => {
+    setTasks((current) =>
+      current.map((task) => (task.id === taskId ? { ...task, status } : task)),
+    );
+    const task = tasks.find((item) => item.id === taskId);
+    setLog([
+      "任务看板：状态已更新",
+      task?.title ?? taskId,
+      KANBAN_COLUMNS.find((column) => column.status === status)?.title ?? status,
+      "项目/甲方/账单仍保持关联",
     ]);
   };
 
@@ -2532,7 +2974,69 @@ export function App() {
     setContextMenu(null);
     setActiveScope(null);
 
-    if (normalized.includes("发票") && (normalized.includes("倒推") || normalized.includes("订单"))) {
+    if (normalized.includes("任务") || normalized.includes("看板") || normalized.includes("待办")) {
+      setActiveLayer("任务");
+      setManualLayerView(true);
+      setSelectedNodeId("task-contract-a");
+      reply = "已打开个人任务看板，任务卡会同时显示项目、甲方单位和对应账单。";
+      nextPlan = {
+        intent: "任务看板",
+        target: "个人工作项",
+        action: "切换到可拖拽任务看板",
+        next: ["拖动任务状态", "查看甲方账单", "聚焦项目节点"],
+        confidence: "高",
+      };
+    } else if (normalized.includes("业务流程") || normalized.includes("主流程") || normalized.includes("销货清单") || normalized.includes("党委")) {
+      const generated = buildDefaultBusinessWorkflow();
+      setWorkflowSteps(generated);
+      setWorkflowEditing(false);
+      setWorkflowExportText("");
+      setActiveLayer("任务");
+      setManualLayerView(true);
+      setSelectedNodeId("task-contract-a");
+      reply = "已把你的业务主流程固化为默认链路，并同步到工作流与任务看板。";
+      nextPlan = {
+        intent: "业务主流程",
+        target: "甲方需求到甲方支付",
+        action: `生成 ${generated.length} 个主流程节点`,
+        next: ["补党委审批", "跟供应商发票付款", "催甲方签收销货清单"],
+        confidence: "高",
+      };
+    } else if (normalized.includes("甲方") || normalized.includes("客户")) {
+      focusUnit("unit-xinghe");
+      setTopTool("agent");
+      reply = "已切到甲方单位视图：客户/甲方只承载订单、维修、账单和回款；供应商仍留在采购成本侧。";
+      nextPlan = {
+        intent: "甲方对接",
+        target: "星河商业",
+        action: "打开客户收入侧账单和任务",
+        next: ["查看采购账单", "查看维修账单", "切到供应商成本"],
+        confidence: "高",
+      };
+    } else if (normalized.includes("账单") || normalized.includes("应收") || normalized.includes("回款") || normalized.includes("维修")) {
+      focusBill(normalized.includes("维修") ? "bill-b-repair" : "bill-a-procure");
+      setTopTool("agent");
+      reply = "已打开账单视图，采购和维修账单按甲方单位归集，并反向连接项目任务。";
+      nextPlan = {
+        intent: "账单对接",
+        target: normalized.includes("维修") ? "B项目维修账单" : "A项目采购账单",
+        action: "聚焦甲方应收账单",
+        next: ["催甲方确认", "补开发票", "查看关联任务"],
+        confidence: "高",
+      };
+    } else if (normalized.includes("供应商")) {
+      setActiveLayer("成本");
+      setManualLayerView(true);
+      setSelectedNodeId("supplier-a");
+      reply = "已切到供应商成本侧：供应商只关联采购、供货、供应商发票和我方付款，不再和甲方账单混在一起。";
+      nextPlan = {
+        intent: "供应商成本",
+        target: "供应商甲",
+        action: "聚焦采购/供货成本线索",
+        next: ["导入采购记录", "拆分多项目采购", "回写项目成本"],
+        confidence: "高",
+      };
+    } else if (normalized.includes("发票") && (normalized.includes("倒推") || normalized.includes("订单"))) {
       const focus = invoice ?? primaryMatch;
       if (focus) {
         const generated = buildWorkflowFromContext(intakeResult, focus);
@@ -2545,10 +3049,10 @@ export function App() {
         setManualLayerView(true);
         reply = `已锁定 ${focus.title}，并生成 ${generated.length} 个倒推工作项，${missingCount} 项需要补齐。`;
         nextPlan = {
-          intent: "发票倒推订单",
+          intent: "供应商发票倒推",
           target: focus.title,
           action: `生成 ${generated.length} 个工作流节点`,
-          next: ["补齐付款凭证", "核对合同/订单", "导出工作流"],
+          next: ["补采购记录", "核对党委审批", "生成支付供应商任务"],
           confidence: "高",
         };
       }
@@ -2742,7 +3246,10 @@ export function App() {
   };
 
   const generateWorkflow = () => {
-    const generated = buildWorkflowFromContext(intakeResult, selectedNode);
+    const generated =
+      selectedNode.kind === "project" || selectedNode.kind === "task"
+        ? buildDefaultBusinessWorkflow()
+        : buildWorkflowFromContext(intakeResult, selectedNode);
     const missingCount = generated.filter((step) => step.status === "missing").length;
     setWorkflowSteps(generated);
     setWorkflowEditing(false);
@@ -2971,6 +3478,18 @@ export function App() {
 
           <div className="soft-selection" />
 
+          {activeLayer === "任务" && (
+            <TaskKanbanBoard
+              bills={BILL_RECORDS}
+              nodeMap={nodeMap}
+              onBillSelect={focusBill}
+              onTaskFocus={focusTask}
+              onTaskStatusChange={updateTaskStatus}
+              tasks={tasks}
+              units={CLIENT_UNITS}
+            />
+          )}
+
           {selectionBox && <div className="selection-marquee" style={selectionBoxStyle(selectionBox)} />}
 
           {nodes.map((node) => (
@@ -3048,6 +3567,16 @@ export function App() {
             />
           )}
 
+          {(["甲方", "账单", "任务"].includes(activeLayer) ||
+            ["client", "bill", "repair", "task"].includes(selectedNode.kind)) && (
+            <UnitBillPanel
+              activeBillId={selectedNodeId}
+              onBillSelect={focusBill}
+              onUnitSelect={focusUnit}
+              summaries={unitBillSummaries}
+            />
+          )}
+
           <section className="panel">
             <div className="panel-title">
               <WandSparkles size={17} />
@@ -3065,7 +3594,7 @@ export function App() {
                 </button>
               </>
             ) : (
-              <p>把报价单、合同、订单、采购、资金审批、供货/活动、照片或发票丢进沙盘，系统会生成前置缺口和后置流程。</p>
+              <p>把甲方订单、资金审批表、党委审批、采购记录、供应商发票、支付凭证、提货/交付、销货清单、我方发票或回款凭证丢进沙盘，系统会生成前置缺口和后置流程。</p>
             )}
           </section>
 
@@ -3340,7 +3869,7 @@ function TopToolPanel({
             <span>缺口判断</span>
             <span>项目拆分</span>
             <span>Agent 调度</span>
-            <span>发票倒推订单</span>
+            <span>供应商发票倒推审批</span>
           </div>
           <div className="tool-actions">
             <button onClick={onAIModelProbe} type="button">
@@ -3353,7 +3882,7 @@ function TopToolPanel({
         </>
       ) : isAgent ? (
         <>
-          <p>用自然语言直接调度沙盘：找文件、索引同类、倒推订单、生成工作流、聚焦项目利润。</p>
+          <p>用自然语言直接调度沙盘：找文件、索引同类、倒推审批、生成主流程、聚焦项目利润。</p>
           <div className="agent-mode" aria-label="Agent输入模式">
             <button
               className={agentInputMode === "text" ? "active" : ""}
@@ -3394,7 +3923,7 @@ function TopToolPanel({
             <textarea
               aria-label="Agent指令"
               onChange={(event) => onAgentCommandChange(event.currentTarget.value)}
-              placeholder="例如：帮我找到A项目发票，并倒推出对应订单"
+              placeholder="例如：生成甲方需求到甲方支付的业务主流程"
               value={agentCommand}
             />
             {agentInputMode === "voice" ? (
@@ -3419,9 +3948,9 @@ function TopToolPanel({
           </div>
           <div className="agent-quick-actions">
             {[
-              "帮我找到A项目发票，并倒推出对应订单",
+              "帮我找到A项目供应商发票，并倒推出审批与支付",
               "索引同项目发票，按金额显示",
-              "生成当前节点的前置补齐工作流",
+              "生成甲方需求到甲方支付的业务主流程",
               "框选A项目看收入成本利润",
             ].map((prompt) => (
               <button key={prompt} onClick={() => onAgentRun(prompt, "text")} type="button">
@@ -3507,6 +4036,131 @@ function SelectionSummaryPanel({
         </button>
       </div>
     </section>
+  );
+}
+
+function TaskKanbanBoard({
+  bills,
+  nodeMap,
+  onBillSelect,
+  onTaskFocus,
+  onTaskStatusChange,
+  tasks,
+  units,
+}: {
+  bills: BillRecord[];
+  nodeMap: Map<string, GraphNode>;
+  onBillSelect: (billId: string) => void;
+  onTaskFocus: (task: WorkTask) => void;
+  onTaskStatusChange: (taskId: string, status: KanbanStatus) => void;
+  tasks: WorkTask[];
+  units: ClientUnit[];
+}) {
+  const openTasks = tasks.filter((task) => task.status !== "done").length;
+  const totalImpact = tasks.reduce((sum, task) => sum + task.amountImpact, 0);
+
+  return (
+    <div className="task-board" onClick={(event) => event.stopPropagation()}>
+      <div className="task-board-head">
+        <div>
+          <strong>个人任务看板</strong>
+          <span>甲方需求到甲方支付的主流程任务；供应商发票和支付只在成本链里出现</span>
+        </div>
+        <div className="task-board-metrics">
+          <span>{openTasks}项未完成</span>
+          <span>{formatAmount(totalImpact)}</span>
+        </div>
+      </div>
+      <div className="task-columns">
+        {KANBAN_COLUMNS.map((column) => {
+          const columnTasks = tasks.filter((task) => task.status === column.status);
+          return (
+            <section
+              className="task-column"
+              key={column.status}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                const taskId = event.dataTransfer.getData("text/plain");
+                if (taskId) onTaskStatusChange(taskId, column.status);
+              }}
+            >
+              <header>
+                <strong>{column.title}</strong>
+                <span>{columnTasks.length}</span>
+              </header>
+              <p>{column.hint}</p>
+              <div className="task-stack">
+                {columnTasks.map((task) => (
+                  <TaskCard
+                    bill={bills.find((item) => item.id === task.billId)}
+                    key={task.id}
+                    nodeMap={nodeMap}
+                    onBillSelect={onBillSelect}
+                    onFocus={onTaskFocus}
+                    task={task}
+                    unit={units.find((item) => item.id === task.unitId)}
+                  />
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TaskCard({
+  bill,
+  nodeMap,
+  onBillSelect,
+  onFocus,
+  task,
+  unit,
+}: {
+  bill?: BillRecord;
+  nodeMap: Map<string, GraphNode>;
+  onBillSelect: (billId: string) => void;
+  onFocus: (task: WorkTask) => void;
+  task: WorkTask;
+  unit?: ClientUnit;
+}) {
+  const project = nodeMap.get(task.projectId);
+
+  return (
+    <article
+      className={`task-card task-priority-${task.priority}`}
+      draggable
+      onClick={() => onFocus(task)}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", task.id);
+      }}
+    >
+      <div className="task-card-top">
+        <strong>{task.title}</strong>
+        <span>{taskPriorityLabel(task.priority)}</span>
+      </div>
+      <div className="task-card-meta">
+        <span>{project?.title ?? "未绑定项目"}</span>
+        <span>{unit?.shortName ?? "未绑定甲方"}</span>
+        <span>{task.due}</span>
+      </div>
+      <button
+        onClick={(event) => {
+          event.stopPropagation();
+          if (bill) onBillSelect(bill.id);
+        }}
+        type="button"
+      >
+        {bill ? `${bill.businessType}账单 · ${formatAmount(bill.amount - bill.paidAmount)}待收` : "无账单"}
+      </button>
+      <small>{task.source} · 影响 {formatAmount(task.amountImpact) || "无金额"}</small>
+    </article>
   );
 }
 
@@ -3651,6 +4305,80 @@ function WorkflowPanel({
           </a>
         </div>
       )}
+    </section>
+  );
+}
+
+function UnitBillPanel({
+  activeBillId,
+  onBillSelect,
+  onUnitSelect,
+  summaries,
+}: {
+  activeBillId: string;
+  onBillSelect: (billId: string) => void;
+  onUnitSelect: (unitId: string) => void;
+  summaries: UnitBillSummary[];
+}) {
+  const activeSummary =
+    summaries.find((summary) =>
+      summary.bills.some((bill) => bill.id === activeBillId || findBillNodeId(bill) === activeBillId),
+    ) ?? summaries[0];
+  const totalReceivable = summaries.reduce((sum, summary) => sum + summary.totalAmount, 0);
+  const totalPending = summaries.reduce((sum, summary) => sum + summary.pendingAmount, 0);
+
+  return (
+    <section className="panel unit-bill-panel">
+      <div className="panel-title">
+        <Building2 size={17} />
+        <h2>甲方与账单</h2>
+      </div>
+      <p>客户/甲方负责需求订单、销货清单签收、我方开票和回款；供应商负责采购、供货、供应商发票和我方付款。</p>
+      <div className="unit-rollup">
+        <span>
+          <small>应收总额</small>
+          <strong>{formatAmount(totalReceivable)}</strong>
+        </span>
+        <span>
+          <small>待收</small>
+          <strong>{formatAmount(totalPending)}</strong>
+        </span>
+      </div>
+      <div className="unit-switcher">
+        {summaries.map((summary) => (
+          <button
+            className={summary.unit.id === activeSummary.unit.id ? "active" : ""}
+            key={summary.unit.id}
+            onClick={() => onUnitSelect(summary.unit.id)}
+            type="button"
+          >
+            <span>
+              <strong>{summary.unit.shortName}</strong>
+              <small>{summary.unit.businessTypes.join(" / ")} · {summary.taskCount}项任务</small>
+            </span>
+            <i>{formatAmount(summary.pendingAmount)}待收</i>
+          </button>
+        ))}
+      </div>
+      <div className="bill-list">
+        {activeSummary.bills.map((bill) => (
+          <button
+            className={bill.id === activeBillId || findBillNodeId(bill) === activeBillId ? "active" : ""}
+            key={bill.id}
+            onClick={() => onBillSelect(bill.id)}
+            type="button"
+          >
+            <span className={`bill-type bill-type-${bill.businessType === "维修" ? "repair" : "procure"}`}>
+              {bill.businessType}
+            </span>
+            <span>
+              <strong>{bill.title}</strong>
+              <small>{bill.status} · 截止 {bill.dueDate}</small>
+            </span>
+            <i>{formatAmount(bill.amount - bill.paidAmount)}</i>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -3810,26 +4538,20 @@ function bubbleMotionStyle(id: string): CSSProperties & Record<string, string> {
 }
 
 function NodeGlyph({ kind }: { kind: NodeKind }) {
-  const Icon =
-    kind === "invoice"
-      ? ReceiptText
-      : kind === "project"
-        ? BriefcaseBusiness
-      : kind === "quote" || kind === "contract" || kind === "approval"
-        ? FileCheck2
-      : kind === "order"
-        ? FileCheck2
-        : kind === "purchase"
-          ? FileSpreadsheet
-          : kind === "delivery" || kind === "activity"
-            ? PackageCheck
-            : kind === "photo"
-              ? FileText
-              : kind === "missing"
-                ? GitBranch
-                : kind === "split"
-                  ? Split
-                  : null;
+  let Icon: typeof ReceiptText | null = null;
+  if (kind === "invoice") Icon = ReceiptText;
+  else if (kind === "project") Icon = BriefcaseBusiness;
+  else if (kind === "client") Icon = Building2;
+  else if (kind === "bill") Icon = WalletCards;
+  else if (kind === "repair") Icon = Wrench;
+  else if (kind === "task") Icon = ClipboardList;
+  else if (kind === "quote" || kind === "contract" || kind === "approval" || kind === "order") {
+    Icon = FileCheck2;
+  } else if (kind === "purchase") Icon = FileSpreadsheet;
+  else if (kind === "delivery" || kind === "activity") Icon = PackageCheck;
+  else if (kind === "photo") Icon = FileText;
+  else if (kind === "missing") Icon = GitBranch;
+  else if (kind === "split") Icon = Split;
 
   if (!Icon) return null;
   return (
@@ -3922,6 +4644,10 @@ function kindLabel(kind: NodeKind) {
     approval: "资金审批",
     photo: "项目照片",
     activity: "送货/活动",
+    client: "甲方单位",
+    bill: "账单",
+    repair: "维修账单",
+    task: "任务",
     missing: "缺口",
     split: "拆分",
   };
