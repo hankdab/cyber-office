@@ -647,6 +647,33 @@ const CLIENT_UNITS: ClientUnit[] = [
   },
 ];
 
+const CLIENT_PRESETS: ClientUnit[] = [
+  {
+    id: "unit-wenlv",
+    name: "文旅集团项目建设部",
+    shortName: "文旅集团",
+    contact: "陈主任",
+    businessTypes: ["采购"],
+    projectIds: ["project-a"],
+  },
+  {
+    id: "unit-chengtou",
+    name: "城投资产管理中心",
+    shortName: "城投资产",
+    contact: "赵经理",
+    businessTypes: ["维修"],
+    projectIds: ["project-b"],
+  },
+  {
+    id: "unit-school",
+    name: "实验学校总务处",
+    shortName: "实验学校",
+    contact: "周老师",
+    businessTypes: ["采购", "维修"],
+    projectIds: ["project-a", "project-b"],
+  },
+];
+
 const BILL_RECORDS: BillRecord[] = [
   {
     id: "bill-a-procure",
@@ -2368,6 +2395,11 @@ export function App() {
   const [importedIds, setImportedIds] = useState<string[]>([]);
   const [intakeResult, setIntakeResult] = useState<IntakeResult | null>(null);
   const [tasks, setTasks] = useState<WorkTask[]>(INITIAL_TASKS);
+  const [clientUnits, setClientUnits] = useState<ClientUnit[]>(CLIENT_UNITS);
+  const [quickTaskTitle, setQuickTaskTitle] = useState("");
+  const [quickTaskUnitId, setQuickTaskUnitId] = useState(CLIENT_UNITS[0]?.id ?? "");
+  const [quickTaskProjectId, setQuickTaskProjectId] = useState("project-a");
+  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>("medium");
   const [workflowSteps, setWorkflowSteps] = useState<WorkflowStep[]>(() => cloneWorkflowSteps());
   const [workflowEditing, setWorkflowEditing] = useState(false);
   const [workflowExportText, setWorkflowExportText] = useState("");
@@ -2417,6 +2449,10 @@ export function App() {
     [searchMatches],
   );
   const searchActive = normalizeSearchText(searchQuery).length > 0;
+  const projectOptions = useMemo(
+    () => nodes.filter((node) => node.kind === "project"),
+    [nodes],
+  );
 
   const edges = useMemo<Edge[]>(() => {
     const cloudEdges = nodes
@@ -2441,8 +2477,8 @@ export function App() {
   }, [edges, selectionNodes, selectionSummary]);
   const projectSummaries = useMemo(() => buildProjectSummaries(nodes, edges), [edges, nodes]);
   const unitBillSummaries = useMemo(
-    () => buildUnitBillSummaries(CLIENT_UNITS, BILL_RECORDS, tasks),
-    [tasks],
+    () => buildUnitBillSummaries(clientUnits, BILL_RECORDS, tasks),
+    [clientUnits, tasks],
   );
   const activeUnitSummary =
     unitBillSummaries.find((summary) =>
@@ -2942,7 +2978,7 @@ export function App() {
   };
 
   const focusUnit = (unitId: string) => {
-    const unit = CLIENT_UNITS.find((item) => item.id === unitId);
+    const unit = clientUnits.find((item) => item.id === unitId);
     const unitNode = nodes.find((node) => node.kind === "client" && (!unit || node.title.includes(unit.shortName)));
     const unitBills = BILL_RECORDS.filter((bill) => bill.unitId === unitId);
     setContextMenu(null);
@@ -2969,7 +3005,7 @@ export function App() {
 
   const focusBill = (billId: string) => {
     const bill = BILL_RECORDS.find((item) => item.id === billId);
-    const unit = bill ? CLIENT_UNITS.find((item) => item.id === bill.unitId) : undefined;
+    const unit = bill ? clientUnits.find((item) => item.id === bill.unitId) : undefined;
     const unitNode = unit
       ? nodes.find((node) => node.kind === "client" && node.title.includes(unit.shortName))
       : undefined;
@@ -2999,6 +3035,13 @@ export function App() {
   const focusTask = (task: WorkTask) => {
     const bill = BILL_RECORDS.find((item) => item.id === task.billId);
     const billNodeId = bill ? findBillNodeId(bill) : task.billId;
+    const focusId = nodeMap.has(task.id)
+      ? task.id
+      : nodeMap.has(billNodeId)
+        ? billNodeId
+        : nodeMap.has(task.projectId)
+          ? task.projectId
+          : "invoice-main";
     setContextMenu(null);
     setTopTool(null);
     setActiveLayer("任务");
@@ -3006,11 +3049,11 @@ export function App() {
     setActiveScope(null);
     setActiveIndexAnchorId("invoice-main");
     setSelectionIds([task.projectId, billNodeId, task.id].filter((id) => nodeMap.has(id)));
-    setSelectedNodeId(nodeMap.has(task.id) ? task.id : billNodeId);
+    setSelectedNodeId(focusId);
     setLog([
       "任务看板",
       task.title,
-      `甲方：${CLIENT_UNITS.find((unit) => unit.id === task.unitId)?.shortName ?? "未识别"}`,
+      `甲方：${clientUnits.find((unit) => unit.id === task.unitId)?.shortName ?? "未识别"}`,
       `影响金额 ${formatAmount(task.amountImpact) || "无金额"}`,
     ]);
   };
@@ -3025,6 +3068,148 @@ export function App() {
       task?.title ?? taskId,
       KANBAN_COLUMNS.find((column) => column.status === status)?.title ?? status,
       "项目/甲方/账单仍保持关联",
+    ]);
+  };
+
+  const updateQuickTaskUnit = (unitId: string) => {
+    setQuickTaskUnitId(unitId);
+    const unit = clientUnits.find((item) => item.id === unitId);
+    if (unit?.projectIds.length && !unit.projectIds.includes(quickTaskProjectId)) {
+      setQuickTaskProjectId(unit.projectIds[0]);
+    }
+  };
+
+  const createManualTask = () => {
+    const title = quickTaskTitle.trim();
+    if (!title) {
+      setActiveLayer("任务");
+      setManualLayerView(true);
+      setLog([
+        "新建待办",
+        "先写一个任务标题",
+        "可以绑定甲方与项目",
+        "例如：补齐甲方需求订单",
+      ]);
+      return;
+    }
+
+    const unit = clientUnits.find((item) => item.id === quickTaskUnitId) ?? clientUnits[0];
+    const project =
+      projectOptions.find((item) => item.id === quickTaskProjectId) ??
+      projectOptions.find((item) => unit?.projectIds.includes(item.id)) ??
+      projectOptions[0];
+    if (!unit || !project) return;
+
+    const bill =
+      BILL_RECORDS.find((item) => item.unitId === unit.id && item.projectId === project.id) ??
+      BILL_RECORDS.find((item) => item.unitId === unit.id) ??
+      BILL_RECORDS.find((item) => item.projectId === project.id);
+    const newTask: WorkTask = {
+      id: agentMessageId("task"),
+      title,
+      status: "todo",
+      priority: quickTaskPriority,
+      due: "新建",
+      projectId: project.id,
+      unitId: unit.id,
+      billId: bill?.id ?? "",
+      source: "手动待办",
+      amountImpact: bill ? bill.amount - bill.paidAmount : 0,
+    };
+
+    const taskNode: GraphNode = {
+      id: newTask.id,
+      kind: "task",
+      title: `任务：${title}`,
+      subtitle: `${unit.shortName} · ${project.title}`,
+      amount: newTask.amountImpact || undefined,
+      status: "待办",
+      statusTone: "muted",
+      x: 350 + (tasks.length % 3) * 88,
+      y: 610 + (tasks.length % 2) * 72,
+      width: 168,
+      height: 64,
+    };
+
+    setTasks((current) => [newTask, ...current]);
+    setNodes((current) => [...current, taskNode]);
+    setDynamicEdges((current) => [
+      ...current,
+      { from: newTask.id, to: project.id },
+      ...(bill ? [{ from: newTask.id, to: findBillNodeId(bill) }] : []),
+    ]);
+    setQuickTaskTitle("");
+    setContextMenu(null);
+    setTopTool(null);
+    setActiveLayer("任务");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setSelectedNodeId(newTask.id);
+    setSelectionIds([newTask.id, project.id, bill ? findBillNodeId(bill) : ""].filter(Boolean));
+    setLog([
+      "新建待办",
+      title,
+      `甲方：${unit.shortName}`,
+      bill ? `已关联 ${bill.title}` : "暂无账单，后续可导入订单/销货清单补齐",
+    ]);
+  };
+
+  const addClientPreset = (preset: ClientUnit) => {
+    const existing = clientUnits.find((unit) => unit.id === preset.id);
+    if (existing) {
+      focusUnit(existing.id);
+      setQuickTaskUnitId(existing.id);
+      setQuickTaskProjectId(existing.projectIds[0] ?? quickTaskProjectId);
+      setLog([
+        "甲方预设已存在",
+        existing.shortName,
+        `${existing.businessTypes.join(" / ")} · ${existing.contact}`,
+        "已切换到该甲方",
+      ]);
+      return;
+    }
+
+    const nodeId = `client-${preset.id.replace(/^unit-/, "")}`;
+    const offset = clientUnits.length - CLIENT_UNITS.length;
+    const clientNode: GraphNode = {
+      id: nodeId,
+      kind: "client",
+      title: `甲方单位·${preset.shortName}`,
+      subtitle: `${preset.businessTypes.join(" / ")} · ${preset.contact}`,
+      status: "预设",
+      statusTone: "ok",
+      x: 620 + (offset % 3) * 116,
+      y: 560 + Math.floor(offset / 3) * 82,
+      width: 166,
+      height: 66,
+    };
+
+    setClientUnits((current) => [...current, preset]);
+    setNodes((current) => (current.some((node) => node.id === nodeId) ? current : [...current, clientNode]));
+    setDynamicEdges((current) => {
+      const next = [...current];
+      preset.projectIds.forEach((projectId) => {
+        if (!next.some((edge) => edge.from === nodeId && edge.to === projectId)) {
+          next.push({ from: nodeId, to: projectId });
+        }
+      });
+      return next;
+    });
+    setQuickTaskUnitId(preset.id);
+    setQuickTaskProjectId(preset.projectIds[0] ?? quickTaskProjectId);
+    setContextMenu(null);
+    setTopTool(null);
+    setActiveLayer("甲方");
+    setManualLayerView(true);
+    setActiveScope(null);
+    setActiveIndexAnchorId("invoice-main");
+    setSelectedNodeId(nodeId);
+    setSelectionIds([nodeId, ...preset.projectIds]);
+    setLog([
+      "已添加甲方预设",
+      preset.shortName,
+      `${preset.businessTypes.join(" / ")} · ${preset.contact}`,
+      "可直接用于新建待办",
     ]);
   };
 
@@ -3601,12 +3786,22 @@ export function App() {
         {activeLayer === "任务" && (
           <TaskKanbanBoard
             bills={BILL_RECORDS}
+            newTaskPriority={quickTaskPriority}
+            newTaskProjectId={quickTaskProjectId}
+            newTaskTitle={quickTaskTitle}
+            newTaskUnitId={quickTaskUnitId}
             nodeMap={nodeMap}
             onBillSelect={focusBill}
+            onNewTaskPriorityChange={setQuickTaskPriority}
+            onNewTaskProjectChange={setQuickTaskProjectId}
+            onNewTaskTitleChange={setQuickTaskTitle}
+            onNewTaskUnitChange={updateQuickTaskUnit}
+            onTaskCreate={createManualTask}
             onTaskFocus={focusTask}
             onTaskStatusChange={updateTaskStatus}
+            projects={projectOptions}
             tasks={tasks}
-            units={CLIENT_UNITS}
+            units={clientUnits}
           />
         )}
 
@@ -3651,6 +3846,8 @@ export function App() {
             <UnitBillPanel
               activeBillId={selectedNodeId}
               activeUnitId={activeUnitSummary?.unit.id}
+              clientPresets={CLIENT_PRESETS}
+              onClientPreset={addClientPreset}
               onBillSelect={focusBill}
               onUnitSelect={focusUnit}
               summaries={unitBillSummaries}
@@ -4121,23 +4318,48 @@ function SelectionSummaryPanel({
 
 function TaskKanbanBoard({
   bills,
+  newTaskPriority,
+  newTaskProjectId,
+  newTaskTitle,
+  newTaskUnitId,
   nodeMap,
   onBillSelect,
+  onNewTaskPriorityChange,
+  onNewTaskProjectChange,
+  onNewTaskTitleChange,
+  onNewTaskUnitChange,
+  onTaskCreate,
   onTaskFocus,
   onTaskStatusChange,
+  projects,
   tasks,
   units,
 }: {
   bills: BillRecord[];
+  newTaskPriority: TaskPriority;
+  newTaskProjectId: string;
+  newTaskTitle: string;
+  newTaskUnitId: string;
   nodeMap: Map<string, GraphNode>;
   onBillSelect: (billId: string) => void;
+  onNewTaskPriorityChange: (priority: TaskPriority) => void;
+  onNewTaskProjectChange: (projectId: string) => void;
+  onNewTaskTitleChange: (title: string) => void;
+  onNewTaskUnitChange: (unitId: string) => void;
+  onTaskCreate: () => void;
   onTaskFocus: (task: WorkTask) => void;
   onTaskStatusChange: (taskId: string, status: KanbanStatus) => void;
+  projects: GraphNode[];
   tasks: WorkTask[];
   units: ClientUnit[];
 }) {
   const openTasks = tasks.filter((task) => task.status !== "done").length;
   const totalImpact = tasks.reduce((sum, task) => sum + task.amountImpact, 0);
+  const selectedUnit = units.find((unit) => unit.id === newTaskUnitId) ?? units[0];
+  const unitProjects = selectedUnit
+    ? projects.filter((project) => selectedUnit.projectIds.includes(project.id))
+    : projects;
+  const availableProjects = unitProjects.length ? unitProjects : projects;
 
   return (
     <div className="task-board" onClick={(event) => event.stopPropagation()}>
@@ -4151,6 +4373,52 @@ function TaskKanbanBoard({
           <span>{formatAmount(totalImpact)}</span>
         </div>
       </div>
+      <form
+        className="task-create"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onTaskCreate();
+        }}
+      >
+        <input
+          aria-label="新建待办标题"
+          onChange={(event) => onNewTaskTitleChange(event.currentTarget.value)}
+          placeholder="新建待办：例如补齐甲方需求订单"
+          value={newTaskTitle}
+        />
+        <select
+          aria-label="选择甲方"
+          onChange={(event) => onNewTaskUnitChange(event.currentTarget.value)}
+          value={newTaskUnitId}
+        >
+          {units.map((unit) => (
+            <option key={unit.id} value={unit.id}>
+              {unit.shortName}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="选择项目"
+          onChange={(event) => onNewTaskProjectChange(event.currentTarget.value)}
+          value={newTaskProjectId}
+        >
+          {availableProjects.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.title}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="优先级"
+          onChange={(event) => onNewTaskPriorityChange(event.currentTarget.value as TaskPriority)}
+          value={newTaskPriority}
+        >
+          <option value="medium">中优先</option>
+          <option value="high">高优先</option>
+          <option value="low">低优先</option>
+        </select>
+        <button type="submit">新建待办</button>
+      </form>
       <div className="task-columns">
         {KANBAN_COLUMNS.map((column) => {
           const columnTasks = tasks.filter((task) => task.status === column.status);
@@ -4394,12 +4662,16 @@ function WorkflowPanel({
 function UnitBillPanel({
   activeBillId,
   activeUnitId,
+  clientPresets,
+  onClientPreset,
   onBillSelect,
   onUnitSelect,
   summaries,
 }: {
   activeBillId: string;
   activeUnitId?: string;
+  clientPresets: ClientUnit[];
+  onClientPreset: (preset: ClientUnit) => void;
   onBillSelect: (billId: string) => void;
   onUnitSelect: (unitId: string) => void;
   summaries: UnitBillSummary[];
@@ -4412,6 +4684,7 @@ function UnitBillPanel({
     summaries[0];
   const totalReceivable = summaries.reduce((sum, summary) => sum + summary.totalAmount, 0);
   const totalPending = summaries.reduce((sum, summary) => sum + summary.pendingAmount, 0);
+  const addedUnitIds = new Set(summaries.map((summary) => summary.unit.id));
 
   return (
     <section className="panel unit-bill-panel">
@@ -4430,6 +4703,31 @@ function UnitBillPanel({
           <strong>{formatAmount(totalPending)}</strong>
         </span>
       </div>
+      <div className="client-presets" aria-label="甲方预设快速录入">
+        <div>
+          <strong>甲方预设</strong>
+          <small>常用单位一键加入任务录入</small>
+        </div>
+        <div className="client-preset-grid">
+          {clientPresets.map((preset) => {
+            const added = addedUnitIds.has(preset.id);
+            return (
+              <button
+                className={added ? "added" : ""}
+                key={preset.id}
+                onClick={() => onClientPreset(preset)}
+                type="button"
+              >
+                <span>
+                  <strong>{preset.shortName}</strong>
+                  <small>{preset.businessTypes.join(" / ")} · {preset.contact}</small>
+                </span>
+                <i>{added ? "已添加" : "加入"}</i>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div className="unit-switcher">
         {summaries.map((summary) => (
           <button
@@ -4447,23 +4745,29 @@ function UnitBillPanel({
         ))}
       </div>
       <div className="bill-list">
-        {activeSummary.bills.map((bill) => (
-          <button
-            className={bill.id === activeBillId || findBillNodeId(bill) === activeBillId ? "active" : ""}
-            key={bill.id}
-            onClick={() => onBillSelect(bill.id)}
-            type="button"
-          >
-            <span className={`bill-type bill-type-${bill.businessType === "维修" ? "repair" : "procure"}`}>
-              {bill.businessType}
-            </span>
-            <span>
-              <strong>{bill.title}</strong>
-              <small>{bill.status} · 截止 {bill.dueDate}</small>
-            </span>
-            <i>{formatAmount(bill.amount - bill.paidAmount)}</i>
-          </button>
-        ))}
+        {activeSummary.bills.length ? (
+          activeSummary.bills.map((bill) => (
+            <button
+              className={bill.id === activeBillId || findBillNodeId(bill) === activeBillId ? "active" : ""}
+              key={bill.id}
+              onClick={() => onBillSelect(bill.id)}
+              type="button"
+            >
+              <span className={`bill-type bill-type-${bill.businessType === "维修" ? "repair" : "procure"}`}>
+                {bill.businessType}
+              </span>
+              <span>
+                <strong>{bill.title}</strong>
+                <small>{bill.status} · 截止 {bill.dueDate}</small>
+              </span>
+              <i>{formatAmount(bill.amount - bill.paidAmount)}</i>
+            </button>
+          ))
+        ) : (
+          <div className="bill-empty">
+            暂无账单；可先新建待办，后续导入订单、合同或销货清单后自动补齐。
+          </div>
+        )}
       </div>
     </section>
   );
