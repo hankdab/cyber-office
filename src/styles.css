@@ -1231,7 +1231,7 @@ body::before {
     radial-gradient(circle at 34% 24%, rgba(255, 255, 255, 0.95), rgba(255, 254, 249, 0.78)),
     radial-gradient(ellipse at center, rgba(79, 126, 168, 0.11), rgba(79, 126, 168, 0.02) 70%);
   box-shadow: 0 10px 26px rgba(55, 50, 43, 0.065);
-  backdrop-filter: blur(18px);
+  contain: layout paint;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1245,8 +1245,8 @@ body::before {
   transform-origin: center;
   scale: 1;
   translate: 0 0;
-  will-change: transform;
-  animation: bubbleBreatheMove var(--breath-duration) ease-in-out infinite;
+  will-change: auto;
+  animation: none;
   animation-delay: var(--breath-delay);
 }
 
@@ -1285,6 +1285,15 @@ body::before {
   scale: 1.008;
 }
 
+.bubble.selected,
+.bubble.layer-match,
+.bubble.search-match,
+.bubble.selection-hit {
+  will-change: transform;
+  animation: bubbleBreatheMove var(--breath-duration) ease-in-out infinite;
+  animation-delay: var(--breath-delay);
+}
+
 .bubble.search-match {
   border-style: solid;
   box-shadow: 0 15px 34px rgba(79, 126, 168, 0.16);
@@ -1310,6 +1319,7 @@ body::before {
 }
 
 .bubble-cloud {
+  will-change: transform;
   animation:
     pop 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both,
     bubbleBreatheMove var(--breath-duration) 420ms ease-in-out infinite;
@@ -1601,6 +1611,8 @@ body::before {
   border-radius: 10px;
   background: rgba(255, 254, 249, 0.62);
   box-shadow: 0 12px 36px rgba(55, 50, 43, 0.06);
+  content-visibility: auto;
+  contain-intrinsic-size: 220px;
 }
 
 .panel:last-child {
@@ -2661,6 +2673,9 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .bubble,
   .bubble-cloud,
+  .brand-mark,
+  .concept-hero,
+  .task-board,
   .edge.active {
     animation: none;
   }
@@ -2670,5 +2685,16 @@ body::before {
   .model-chip,
   .project-switcher button {
     transition-duration: 0.01ms;
+  }
+}
+
+@media (hover: none) {
+  .bubble,
+  .bubble-cloud,
+  .brand-mark,
+  .concept-hero,
+  .task-board,
+  .edge.active {
+    animation: none;
   }
 }

@@ -26,7 +26,15 @@ import {
   WalletCards,
   Wrench,
 } from "lucide-react";
-import { PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  PointerEvent,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
 
 type NodeKind =
@@ -125,6 +133,12 @@ type SelectionBox = {
   y: number;
   width: number;
   height: number;
+};
+
+type PendingNodeMove = {
+  id: string;
+  x: number;
+  y: number;
 };
 
 type SelectionSummary = {
@@ -2400,6 +2414,10 @@ export function App() {
   const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const workflowInputRef = useRef<HTMLInputElement | null>(null);
   const intakeCounterRef = useRef(0);
+  const pendingNodeMoveRef = useRef<PendingNodeMove | null>(null);
+  const nodeMoveFrameRef = useRef<number | null>(null);
+  const pendingIntakeDockPositionRef = useRef<IntakeDockPosition | null>(null);
+  const intakeDockFrameRef = useRef<number | null>(null);
   const storedAgentMemory = useMemo(() => readStoredAgentMemory(), []);
   const [nodes, setNodes] = useState<GraphNode[]>(initialNodesForViewport);
   const [dynamicEdges, setDynamicEdges] = useState<Edge[]>([]);
@@ -2455,12 +2473,13 @@ export function App() {
   const activeDataset = activeScope ? DATASETS[activeScope] : null;
   const activeLayerCount = nodes.filter((node) => nodeMatchesLayer(node, activeLayer)).length;
   const workflowMissingCount = workflowSteps.filter((step) => step.status === "missing").length;
-  const searchMatches = useMemo(() => findSearchMatches(nodes, searchQuery), [nodes, searchQuery]);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const searchMatches = useMemo(() => findSearchMatches(nodes, deferredSearchQuery), [nodes, deferredSearchQuery]);
   const searchMatchIds = useMemo(
     () => new Set(searchMatches.map((node) => node.id)),
     [searchMatches],
   );
-  const searchActive = normalizeSearchText(searchQuery).length > 0;
+  const searchActive = normalizeSearchText(deferredSearchQuery).length > 0;
   const projectOptions = useMemo(
     () => nodes.filter((node) => node.kind === "project"),
     [nodes],
@@ -2543,10 +2562,73 @@ export function App() {
     );
   }, [agentCommand, agentInputMode, agentMessages]);
 
-  const moveNode = useCallback((id: string, x: number, y: number) => {
+  useEffect(() => {
+    if (!searchActive || !searchMatches[0]) return;
+    setSelectedNodeId((current) => (current === searchMatches[0].id ? current : searchMatches[0].id));
+  }, [searchActive, searchMatches]);
+
+  useEffect(() => () => {
+    if (nodeMoveFrameRef.current != null) {
+      window.cancelAnimationFrame(nodeMoveFrameRef.current);
+    }
+    if (intakeDockFrameRef.current != null) {
+      window.cancelAnimationFrame(intakeDockFrameRef.current);
+    }
+    speechRecognitionRef.current?.stop();
+  }, []);
+
+  const commitNodeMove = useCallback((id: string, x: number, y: number) => {
+    const nextX = Math.round(x);
+    const nextY = Math.round(y);
     setNodes((current) => {
-      const moved = current.map((node) => (node.id === id ? { ...node, x, y } : node));
+      const currentNode = current.find((node) => node.id === id);
+      if (!currentNode || (currentNode.x === nextX && currentNode.y === nextY)) return current;
+      const moved = current.map((node) => (node.id === id ? { ...node, x: nextX, y: nextY } : node));
       return resolveSameKindBubbleCollisions(moved, id);
+    });
+  }, []);
+
+  const flushNodeMove = useCallback(() => {
+    if (nodeMoveFrameRef.current != null) {
+      window.cancelAnimationFrame(nodeMoveFrameRef.current);
+      nodeMoveFrameRef.current = null;
+    }
+    const pending = pendingNodeMoveRef.current;
+    pendingNodeMoveRef.current = null;
+    if (pending) commitNodeMove(pending.id, pending.x, pending.y);
+  }, [commitNodeMove]);
+
+  const moveNode = useCallback((id: string, x: number, y: number) => {
+    pendingNodeMoveRef.current = { id, x, y };
+    if (nodeMoveFrameRef.current != null) return;
+
+    nodeMoveFrameRef.current = window.requestAnimationFrame(() => {
+      nodeMoveFrameRef.current = null;
+      const pending = pendingNodeMoveRef.current;
+      pendingNodeMoveRef.current = null;
+      if (pending) commitNodeMove(pending.id, pending.x, pending.y);
+    });
+  }, [commitNodeMove]);
+
+  const flushIntakeDockPosition = useCallback(() => {
+    if (intakeDockFrameRef.current != null) {
+      window.cancelAnimationFrame(intakeDockFrameRef.current);
+      intakeDockFrameRef.current = null;
+    }
+    const pending = pendingIntakeDockPositionRef.current;
+    pendingIntakeDockPositionRef.current = null;
+    if (pending) setIntakeDockPosition(pending);
+  }, []);
+
+  const scheduleIntakeDockPosition = useCallback((position: IntakeDockPosition) => {
+    pendingIntakeDockPositionRef.current = position;
+    if (intakeDockFrameRef.current != null) return;
+
+    intakeDockFrameRef.current = window.requestAnimationFrame(() => {
+      intakeDockFrameRef.current = null;
+      const pending = pendingIntakeDockPositionRef.current;
+      pendingIntakeDockPositionRef.current = null;
+      if (pending) setIntakeDockPosition(pending);
     });
   }, []);
 
@@ -2724,13 +2806,9 @@ export function App() {
 
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const nextQuery = event.currentTarget.value;
-    const matches = findSearchMatches(nodes, nextQuery);
     setSearchQuery(nextQuery);
     setTopTool(null);
     setContextMenu(null);
-    if (matches[0]) {
-      setSelectedNodeId(matches[0].id);
-    }
   };
 
   const runSearch = (event: React.FormEvent<HTMLFormElement>) => {
@@ -2862,7 +2940,7 @@ export function App() {
     const canvas = canvasRef.current;
     const maxX = Math.max(8, (canvas?.clientWidth ?? 980) - intakeDockDrag.width - 12);
     const maxY = Math.max(8, (canvas?.clientHeight ?? 680) - intakeDockDrag.height - 12);
-    setIntakeDockPosition({
+    scheduleIntakeDockPosition({
       x: Math.min(maxX, Math.max(8, nextX)),
       y: Math.min(maxY, Math.max(8, nextY)),
     });
@@ -2870,6 +2948,7 @@ export function App() {
 
   const handleIntakeDockPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!intakeDockDrag) return;
+    flushIntakeDockPosition();
     try {
       event.currentTarget.releasePointerCapture(intakeDockDrag.pointerId);
     } catch {
@@ -2880,6 +2959,7 @@ export function App() {
 
   const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragState) return;
+    flushNodeMove();
     try {
       event.currentTarget.releasePointerCapture(dragState.pointerId);
     } catch {
@@ -5036,7 +5116,12 @@ function GraphBubble({
   );
 }
 
+const bubbleMotionStyleCache = new Map<string, CSSProperties & Record<string, string>>();
+
 function bubbleMotionStyle(id: string): CSSProperties & Record<string, string> {
+  const cached = bubbleMotionStyleCache.get(id);
+  if (cached) return cached;
+
   const seed = [...id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
   const lift = 4.8 + (seed % 4) * 0.8;
   const drift = ((seed % 5) - 2) * 0.85;
@@ -5045,7 +5130,7 @@ function bubbleMotionStyle(id: string): CSSProperties & Record<string, string> {
   const duration = 5.2 + (seed % 5) * 0.34;
   const delay = -(seed % 7) * 0.38;
 
-  return {
+  const style = {
     "--breath-delay": `${delay}s`,
     "--breath-duration": `${duration}s`,
     "--breath-drift": `${drift}px`,
@@ -5053,6 +5138,8 @@ function bubbleMotionStyle(id: string): CSSProperties & Record<string, string> {
     "--breath-mid-scale": String(midScale),
     "--breath-scale": String(scale),
   };
+  bubbleMotionStyleCache.set(id, style);
+  return style;
 }
 
 function NodeGlyph({ kind }: { kind: NodeKind }) {

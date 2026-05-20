@@ -14,6 +14,8 @@ const DEFAULT_CONFIG = {
   monthlyBudgetCents: 0,
 };
 
+const MODEL_REQUEST_TIMEOUT_MS = numberOr(process.env.MODEL_REQUEST_TIMEOUT_MS, 25000, 1000, 120000);
+
 const PROVIDER_PRESETS = {
   mock: {
     provider: "mock",
@@ -183,7 +185,7 @@ class OpenAICompatibleAdapter {
       temperature: 0.2,
     };
 
-    const response = await fetch(chatCompletionsUrl(this.config.baseUrl), {
+    const { response, data } = await fetchJsonWithTimeout(chatCompletionsUrl(this.config.baseUrl), {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -192,7 +194,6 @@ class OpenAICompatibleAdapter {
       body: JSON.stringify(body),
     });
 
-    const data = await response.json().catch(() => ({}));
     return {
       provider: this.config.provider,
       model: this.config.chatModel,
@@ -215,7 +216,7 @@ class OllamaAdapter {
     const shouldCall = Boolean(options.allowLive && this.config.allowModelCalls);
     if (!shouldCall) return dryRun(this.config, task, modelCallBlockReason(options));
 
-    const response = await fetch(`${trimSlash(this.config.baseUrl)}/api/chat`, {
+    const { response, data } = await fetchJsonWithTimeout(`${trimSlash(this.config.baseUrl)}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -236,7 +237,6 @@ class OllamaAdapter {
       }),
     });
 
-    const data = await response.json().catch(() => ({}));
     return {
       provider: this.config.provider,
       model: this.config.chatModel,
@@ -260,6 +260,26 @@ function dryRun(config, task, reason) {
     reason,
     message: "适配器已就绪，但当前配置不会发送模型请求。",
   };
+}
+
+async function fetchJsonWithTimeout(url, init) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), MODEL_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    return { response, data };
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      return {
+        response: { ok: false, status: 504 },
+        data: { error: "model_request_timeout", timeoutMs: MODEL_REQUEST_TIMEOUT_MS },
+      };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function modelCallBlockReason(options) {
