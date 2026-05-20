@@ -254,6 +254,8 @@ type ClientUnit = {
   projectIds: string[];
 };
 
+type ClientPresetDraft = Omit<ClientUnit, "id">;
+
 type BillRecord = {
   id: string;
   title: string;
@@ -2291,6 +2293,15 @@ function agentMessageId(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function customClientPresetId(shortName: string) {
+  const asciiSeed = shortName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `unit-custom-${asciiSeed || Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function projectToken(project: GraphNode) {
   return project.title.replace(/\s/g, "");
 }
@@ -2396,6 +2407,7 @@ export function App() {
   const [intakeResult, setIntakeResult] = useState<IntakeResult | null>(null);
   const [tasks, setTasks] = useState<WorkTask[]>(INITIAL_TASKS);
   const [clientUnits, setClientUnits] = useState<ClientUnit[]>(CLIENT_UNITS);
+  const [clientPresets, setClientPresets] = useState<ClientUnit[]>(CLIENT_PRESETS);
   const [quickTaskTitle, setQuickTaskTitle] = useState("");
   const [quickTaskUnitId, setQuickTaskUnitId] = useState(CLIENT_UNITS[0]?.id ?? "");
   const [quickTaskProjectId, setQuickTaskProjectId] = useState("project-a");
@@ -3213,6 +3225,56 @@ export function App() {
     ]);
   };
 
+  const createClientPreset = (draft: ClientPresetDraft) => {
+    const shortName = draft.shortName.trim();
+    const contact = draft.contact.trim() || "待录入";
+    const projectIds = draft.projectIds.filter((projectId) =>
+      projectOptions.some((project) => project.id === projectId),
+    );
+    if (!shortName || !projectIds.length) {
+      setLog([
+        "甲方预设",
+        shortName ? "请选择关联项目" : "请先填写单位简称",
+        "保存后会自动加入沙盘",
+        "也可用于新建待办",
+      ]);
+      return;
+    }
+
+    const duplicatePreset = clientPresets.find(
+      (preset) => normalizeSearchText(preset.shortName) === normalizeSearchText(shortName),
+    );
+    const duplicateUnit = clientUnits.find(
+      (unit) => normalizeSearchText(unit.shortName) === normalizeSearchText(shortName),
+    );
+    const existing = duplicatePreset ?? duplicateUnit;
+    if (existing) {
+      if (!duplicatePreset) {
+        setClientPresets((current) => [existing, ...current]);
+      }
+      addClientPreset(existing);
+      setLog([
+        "甲方预设已存在",
+        existing.shortName,
+        `${existing.businessTypes.join(" / ")} · ${existing.contact}`,
+        "已切换到该甲方",
+      ]);
+      return;
+    }
+
+    const preset: ClientUnit = {
+      id: customClientPresetId(shortName),
+      name: draft.name.trim() || shortName,
+      shortName,
+      contact,
+      businessTypes: draft.businessTypes.length ? draft.businessTypes : ["采购"],
+      projectIds,
+    };
+
+    setClientPresets((current) => [preset, ...current]);
+    addClientPreset(preset);
+  };
+
   const runAgentCommand = (rawCommand = agentCommand, mode: AgentInputMode = agentInputMode) => {
     const command = rawCommand.trim();
     if (!command) return;
@@ -3846,10 +3908,12 @@ export function App() {
             <UnitBillPanel
               activeBillId={selectedNodeId}
               activeUnitId={activeUnitSummary?.unit.id}
-              clientPresets={CLIENT_PRESETS}
+              clientPresets={clientPresets}
               onClientPreset={addClientPreset}
+              onClientPresetCreate={createClientPreset}
               onBillSelect={focusBill}
               onUnitSelect={focusUnit}
+              projects={projectOptions}
               summaries={unitBillSummaries}
             />
           )}
@@ -4664,18 +4728,26 @@ function UnitBillPanel({
   activeUnitId,
   clientPresets,
   onClientPreset,
+  onClientPresetCreate,
   onBillSelect,
   onUnitSelect,
+  projects,
   summaries,
 }: {
   activeBillId: string;
   activeUnitId?: string;
   clientPresets: ClientUnit[];
   onClientPreset: (preset: ClientUnit) => void;
+  onClientPresetCreate: (draft: ClientPresetDraft) => void;
   onBillSelect: (billId: string) => void;
   onUnitSelect: (unitId: string) => void;
+  projects: GraphNode[];
   summaries: UnitBillSummary[];
 }) {
+  const [draftShortName, setDraftShortName] = useState("");
+  const [draftContact, setDraftContact] = useState("");
+  const [draftBusiness, setDraftBusiness] = useState<BusinessType | "采购维修">("采购");
+  const [draftProjectId, setDraftProjectId] = useState("");
   const activeSummary =
     summaries.find((summary) => summary.unit.id === activeUnitId) ??
     summaries.find((summary) =>
@@ -4685,6 +4757,8 @@ function UnitBillPanel({
   const totalReceivable = summaries.reduce((sum, summary) => sum + summary.totalAmount, 0);
   const totalPending = summaries.reduce((sum, summary) => sum + summary.pendingAmount, 0);
   const addedUnitIds = new Set(summaries.map((summary) => summary.unit.id));
+  const selectedDraftProjectId = draftProjectId || projects[0]?.id || "";
+  const canCreatePreset = draftShortName.trim().length > 0 && selectedDraftProjectId.length > 0;
 
   return (
     <section className="panel unit-bill-panel">
@@ -4708,6 +4782,60 @@ function UnitBillPanel({
           <strong>甲方预设</strong>
           <small>常用单位一键加入任务录入</small>
         </div>
+        <form
+          className="client-preset-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canCreatePreset) return;
+            onClientPresetCreate({
+              name: draftShortName.trim(),
+              shortName: draftShortName.trim(),
+              contact: draftContact.trim(),
+              businessTypes: draftBusiness === "采购维修" ? ["采购", "维修"] : [draftBusiness],
+              projectIds: [selectedDraftProjectId],
+            });
+            setDraftShortName("");
+            setDraftContact("");
+            setDraftBusiness("采购");
+            setDraftProjectId(projects[0]?.id ?? "");
+          }}
+        >
+          <input
+            aria-label="新增甲方简称"
+            onChange={(event) => setDraftShortName(event.currentTarget.value)}
+            placeholder="单位简称"
+            value={draftShortName}
+          />
+          <input
+            aria-label="甲方联系人"
+            onChange={(event) => setDraftContact(event.currentTarget.value)}
+            placeholder="联系人"
+            value={draftContact}
+          />
+          <select
+            aria-label="预设业务类型"
+            onChange={(event) => setDraftBusiness(event.currentTarget.value as BusinessType | "采购维修")}
+            value={draftBusiness}
+          >
+            <option value="采购">采购</option>
+            <option value="维修">维修</option>
+            <option value="采购维修">采购 / 维修</option>
+          </select>
+          <select
+            aria-label="预设关联项目"
+            onChange={(event) => setDraftProjectId(event.currentTarget.value)}
+            value={selectedDraftProjectId}
+          >
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.title}
+              </option>
+            ))}
+          </select>
+          <button disabled={!canCreatePreset} type="submit">
+            保存并加入
+          </button>
+        </form>
         <div className="client-preset-grid">
           {clientPresets.map((preset) => {
             const added = addedUnitIds.has(preset.id);

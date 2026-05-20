@@ -1976,6 +1976,60 @@ body::before {
   font-size: 10px;
 }
 
+.client-preset-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr);
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px;
+  border: 1px solid rgba(90, 155, 123, 0.14);
+  border-radius: 8px;
+  background: rgba(255, 254, 249, 0.55);
+}
+
+.client-preset-form input,
+.client-preset-form select,
+.client-preset-form button {
+  min-width: 0;
+  height: 30px;
+  border: 1px solid rgba(55, 50, 43, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 254, 249, 0.82);
+  color: #625c53;
+  font: inherit;
+  font-size: 11px;
+}
+
+.client-preset-form input,
+.client-preset-form select {
+  padding: 0 8px;
+}
+
+.client-preset-form select {
+  cursor: pointer;
+}
+
+.client-preset-form button {
+  grid-column: 1 / -1;
+  border-color: rgba(90, 155, 123, 0.25);
+  background: rgba(90, 155, 123, 0.08);
+  color: #4d7d65;
+  font-weight: 740;
+  cursor: pointer;
+}
+
+.client-preset-form button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.client-preset-form input:focus,
+.client-preset-form select:focus,
+.client-preset-form button:focus-visible {
+  outline: 2px solid rgba(90, 155, 123, 0.2);
+  outline-offset: 1px;
+}
+
 .client-preset-grid {
   display: grid;
   gap: 6px;
@@ -2589,6 +2643,10 @@ body::before {
   .task-create input,
   .task-create button {
     grid-column: 1 / -1;
+  }
+
+  .client-preset-form {
+    grid-template-columns: 1fr;
   }
 
   .task-columns {
